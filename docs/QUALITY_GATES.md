@@ -82,22 +82,27 @@ One JSON file per project (`--rules`, or a `Design rules:` line in `PCB_BUILD.md
 
 `schematic` is the contract for SCH-RULES: a list of requirements, each with the data
 sheet it comes from in `why`. A design review writes them once; from then on no edit can
-break one unnoticed. Two forms:
+break one unnoticed. Three forms:
 
 ```json
 {"schematic": [
   {"pin": "U8.7", "net": "GND", "why": "CHG low: default USB current, TPS25810 table 3"},
   {"pin": "U2.12", "net": null, "why": "test pin, leave open, data sheet 3.1"},
   {"between": ["EN_C1", "GND"], "value": "100k", "min": 1, "max": 1,
-   "why": "EN must not float, TPS25810 7.3.3.8"}
+   "why": "EN must not float, TPS25810 7.3.3.8"},
+  {"part": "U15", "value": "TLV803EA29DBZR", "why": "2.93 V threshold under the 3.27 V rail"}
 ]}
 ```
 
 - `pin`: RefDes, a dot, and the pad number or the pin name. The pin must be on exactly
   this net; `null` means it must be marked not connected. A pin that does not exist fails.
-- `between`: two-pin parts with one pin on each net, counted. `value` is compared as
-  written, ignoring case, spaces and a trailing unit letter (`100n` is `100nF`, `5k1` is
-  `5.1k`); it is not converted (`0.1uF` is not `100nF`). `min` defaults to 1, `max` to none.
+- `between`: two-pin parts with one pin on each net, counted. `min` defaults to 1, `max`
+  to none.
+- `part`: the part's value field. For a part whose exact type decides whether the circuit
+  works (a threshold option, a logic-level transistor).
+- A `value` is compared as written, ignoring case, spaces and a trailing unit letter
+  (`100n` is `100nF`, `5k1` is `5.1k`); it is not converted (`0.1uF` is not `100nF`). It
+  may be the whole field (`10uF / 10V`) or its first word (`10uF`; `18pF` of `18pF C0G`).
 
 `no_footprint` is a list of RefDes that are on the schematic only, by a recorded decision
 (an interface that is documented but not fitted). SCH-PADS lets these through and names

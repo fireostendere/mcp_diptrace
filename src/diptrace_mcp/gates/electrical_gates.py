@@ -169,6 +169,11 @@ def _norm(value: str) -> str:
     return re.sub(r"(f|h|r)$", "", text) if re.search(r"\d", text) else text
 
 
+def _same_value(wanted: str, value: str) -> bool:
+    """A rule names a value whole ("10uF / 10V") or by its first word ("10uF", of "18pF C0G")."""
+    return _norm(wanted) in (_norm(value), _norm(re.split(r"[/,;\s]", value.strip())[0]))
+
+
 def _find_pin(sch: Schematic, name: str) -> list[Pin]:
     refdes, _, wanted = name.partition(".")
     return [pin for part in sch.parts.values() if part.refdes == refdes
@@ -182,6 +187,7 @@ def rules(sch: Schematic, path: Path | None) -> GateResult:
     {"pin": "U1.4", "net": null, "why": "..."}            must be marked not connected
     {"between": ["CC1", "GND"], "value": "5.1k", "min": 1, "max": 1, "why": "..."}
                                                           two-pin parts joining two nets
+    {"part": "U15", "value": "TLV803EA29DBZR", "why": "..."}   the part that has to be fitted
     """
     title = "the project's electrical contract holds"
     if path is None:
@@ -220,7 +226,7 @@ def rules(sch: Schematic, path: Path | None) -> GateResult:
             other = {id(pin.part): pin for pin in on_net.get(b, [])}
             parts = sorted({pin.part.refdes for pin in on_net.get(a, [])
                             if id(pin.part) in other and len(pin.part.pins) == 2
-                            and (value is None or _norm(pin.part.value) == _norm(str(value)))})
+                            and (value is None or _same_value(str(value), pin.part.value))})
             low, high = entry.get("min", 1), entry.get("max")
             if len(parts) < low or (high is not None and len(parts) > high):
                 span: Any = f"at least {low}" if high is None else f"{low} to {high}"
@@ -228,8 +234,19 @@ def rules(sch: Schematic, path: Path | None) -> GateResult:
                                  f"{len(parts)} part(s) {value or ''} between these nets, the "
                                  f"contract says {span}. {why}".replace("  ", " "),
                                  measured=float(len(parts)), limit=float(low)))
+        elif "part" in entry:
+            found_parts = [p for p in sch.parts.values() if p.refdes == entry["part"]]
+            if not found_parts:
+                gate.add(Finding("rules", (str(entry["part"]),),
+                                 f"rule {number}: no such part in the schematic. {why}"))
+            for part in found_parts[:1]:
+                if not _same_value(str(entry.get("value", "")), part.value):
+                    gate.add(Finding(f"sheet {part.sheet}", (part.refdes, part.value),
+                                     f"the contract says {entry.get('value')}. {why}",
+                                     at=part.at))
         else:
-            gate.add(Finding("rules", (f"rule {number}",), "neither 'pin' nor 'between'"))
+            gate.add(Finding("rules", (f"rule {number}",),
+                             "neither 'pin' nor 'between' nor 'part'"))
     gate.numbers.update(rules=len(entries), rules_file=str(path))
     return gate.close()
 

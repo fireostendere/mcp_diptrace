@@ -162,8 +162,29 @@ def test_a_between_rule_fails_on_too_few_too_many_and_unknown_nets(tmp_path: Pat
     text = said(result)
     assert "1 part(s) 100n between these nets, the contract says at least 2" in text
     assert "1 part(s) between these nets, the contract says 0 to 0" in text
-    assert "VBAT: rule 2: no such net. backup" in text and "neither 'pin' nor 'between'" in text
+    assert "VBAT: rule 2: no such net. backup" in text
+    assert "neither 'pin' nor 'between' nor 'part'" in text
     assert result.numbers["findings"] == 5
+
+
+def test_a_value_may_be_named_whole_or_without_its_rating(tmp_path: Path) -> None:
+    sch = complete_schematic()
+    sch.part("R7", "TwoPin", (60, 40), ["+5V", "MID"], value="12.0k / 1%")
+    sch.part("C7", "TwoPin", (60, 60), ["MID", "GND"], value="18pF C0G")
+    path = sch.write(tmp_path)
+    ok = _rules(tmp_path,
+                {"between": ["MID", "GND"], "value": "18pF", "min": 1, "max": 1, "why": "load"},
+                {"between": ["+5V", "MID"], "value": "12.0k", "min": 1, "max": 1, "why": "divider"},
+                {"between": ["+5V", "MID"], "value": "12.0k / 1%", "min": 1, "why": "divider"},
+                {"part": "R7", "value": "12.0K", "why": "the fitted value"})
+    assert gate(path, "SCH-RULES", ok).status == "PASS"
+    bad = _rules(tmp_path, {"between": ["+5V", "MID"], "value": "12.0k / 5%", "why": "tolerance"},
+                 {"part": "R7", "value": "10k", "why": "threshold, DS 6.5"},
+                 {"part": "U99", "value": "x", "why": "absent"})
+    assert said(gate(path, "SCH-RULES", bad)) == (
+        "+5V, MID: 0 part(s) 12.0k / 5% between these nets, the contract says at least 1. "
+        "tolerance | U99: rule 2: no such part in the schematic. absent | "
+        "R7, 12.0k / 1%: the contract says 10k. threshold, DS 6.5")
 
 
 def test_a_rules_file_that_cannot_be_read_fails(tmp_path: Path) -> None:
