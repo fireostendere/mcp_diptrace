@@ -110,6 +110,38 @@ def test_two_pins_of_different_nets_on_one_pad_are_a_short(tmp_path: Path, monke
     assert "R1, R_0603, pad 2: 1 pad(s) of the footprint have no pin" in said(result)
 
 
+def _three_pads(monkeypatch: pytest.MonkeyPatch, third_y: float) -> None:
+    """The two-pad footprint gets a third pad, so that its pads enclose an area."""
+    library = SCHEMATIC_LIBRARY.replace(
+        '<Pad Id="2" X="0.8" Y="0"><Number>2</Number></Pad>',
+        f'<Pad Id="2" X="0.8" Y="0"><Number>2</Number></Pad><Pad Id="3" X="0" Y="{third_y}">'
+        "<Number>3</Number></Pad>")
+    assert library != SCHEMATIC_LIBRARY
+    monkeypatch.setattr(gates_synthetic, "SCHEMATIC_LIBRARY", library)
+
+
+def test_a_footprint_numbered_clockwise_is_a_mirror_image(tmp_path: Path, monkeypatch) -> None:
+    # Pads 1 and 2 left to right along the bottom, pad 3 above: counter-clockwise.
+    _three_pads(monkeypatch, 1.9)
+    good = gate(complete_schematic().write(tmp_path, "good.dchxml"), "SCH-PADS")
+    assert "clockwise" not in said(good) and good.numbers["footprints_judged_for_handedness"] == 1
+    # The same pads with the third one below: drawn with Y down, a mirror image in DipTrace.
+    _three_pads(monkeypatch, -1.9)
+    path = complete_schematic().write(tmp_path, "mirrored.dchxml")
+    result = gate(path, "SCH-PADS")
+    assert "R_0603, C1, R1, R2: pads are numbered clockwise: the footprint is the mirror " \
+        "image of the package" in said(result)
+    # A package whose data sheet numbers clockwise is named in the rules file.
+    waived = tmp_path / "rules.json"
+    waived.write_text(json.dumps({"clockwise_footprints": ["R_0603"]}))
+    assert "clockwise" not in said(gate(path, "SCH-PADS", waived))
+
+
+def test_a_row_of_pads_has_no_handedness(tmp_path: Path) -> None:
+    result = gate(complete_schematic().write(tmp_path), "SCH-PADS")
+    assert result.numbers["footprints_judged_for_handedness"] == 0
+
+
 def test_a_pin_that_points_at_no_pad_is_found(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(gates_synthetic, "SCHEMATIC_LIBRARY",
                         SCHEMATIC_LIBRARY.replace('PadId="2"', 'PadId="7"'))

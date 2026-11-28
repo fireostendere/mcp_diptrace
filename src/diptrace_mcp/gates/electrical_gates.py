@@ -20,6 +20,9 @@ from .schematic_reader import Part, Pin, Schematic
 LISTENERS = frozenset({"Input"})
 # Two of these on one net drive against each other.
 PUSH_PULL = frozenset({"Output"})
+# SCH-PADS: a pad ring is judged only when the polygon through its numbered pads covers this
+# share of their bounding box; a single row or a zigzag header encloses nothing.
+MIN_RING_SHARE = 0.2
 
 
 def _where(pin: Pin) -> str:
@@ -105,10 +108,33 @@ def _rules_data(path: Path | None) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def _clockwise(places: dict[str, tuple[float, float]]) -> bool | None:
+    """Do the pads run clockwise in number order, Y up? None when they enclose no area.
+
+    DipTrace's own footprints run counter-clockwise (17 of 17 with three or more pads in
+    its exported "IC Logic Comparators" library, 5.3.0.3). A clockwise one is the mirror
+    image of its package: drawn with Y down, as most other tools have it.
+    """
+    ring = [point for _, point in sorted((int(number), point) for number, point in places.items()
+                                         if number.isdigit())]
+    if len(ring) < 3:
+        return None
+    turned = ring[1:] + ring[:1]
+    area = sum(a[0] * b[1] - b[0] * a[1] for a, b in zip(ring, turned, strict=True)) / 2
+    xs, ys = [p[0] for p in ring], [p[1] for p in ring]
+    box = (max(xs) - min(xs)) * (max(ys) - min(ys))
+    return None if box <= 0 or abs(area) < MIN_RING_SHARE * box else area < 0
+
+
 def pads(sch: Schematic, rules_file: Path | None = None) -> GateResult:
-    """``no_footprint`` in the rules file names the parts kept on the schematic only."""
-    gate = GateResult("SCH-PADS", "every part has a footprint and every pin its own pad")
-    drawn_only = {str(name) for name in _rules_data(rules_file).get("no_footprint") or []}
+    """``no_footprint`` in the rules file names the parts kept on the schematic only,
+    ``clockwise_footprints`` the footprints whose data sheet numbers the pads clockwise."""
+    gate = GateResult("SCH-PADS", "every part has a footprint, every pin its own pad, and no "
+                      "footprint is a mirror image", limits={"min_ring_share": MIN_RING_SHARE})
+    data = _rules_data(rules_file)
+    drawn_only = {str(name) for name in data.get("no_footprint") or []}
+    by_design = {str(name) for name in data.get("clockwise_footprints") or []}
+    mirrored: dict[str, list[str]] = defaultdict(list)
     for name in sorted(drawn_only - {part.refdes for part in sch.parts.values()}):
         gate.add(Finding("rules", (name,), "no_footprint names a part the schematic does not have"))
     by_refdes: dict[str, list[Part]] = defaultdict(list)
@@ -129,6 +155,9 @@ def pads(sch: Schematic, rules_file: Path | None = None) -> GateResult:
                              at=first.at))
             continue
         name, pad_numbers = pattern
+        style = next(part.pattern for part in sections if part.pattern in sch.patterns)
+        if name not in by_design and _clockwise(sch.pad_places.get(style, {})):
+            mirrored[name].append(refdes)
         on_pad: dict[str, list[Pin]] = defaultdict(list)
         for part in sections:
             for pin in part.pins:
@@ -157,8 +186,16 @@ def pads(sch: Schematic, rules_file: Path | None = None) -> GateResult:
                              f"{first.library_pin_count - placed} pin(s) of the component "
                              "are in sections that are not placed", at=first.at,
                              measured=float(first.library_pin_count - placed)))
+    for name, users in sorted(mirrored.items()):
+        gate.add(Finding("library", (name, *users[:8]),
+                         "pads are numbered clockwise: the footprint is the mirror image of "
+                         "the package, every part on it would be soldered with its two "
+                         "sides exchanged", measured=float(len(users))))
+    judged = sum(_clockwise(places) is not None for places in sch.pad_places.values())
     gate.numbers.update(parts=len(by_refdes), footprints=len(sch.patterns),
-                        schematic_only_by_decision=sorted(drawn_only))
+                        footprints_judged_for_handedness=judged,
+                        schematic_only_by_decision=sorted(drawn_only),
+                        clockwise_by_data_sheet=sorted(by_design))
     return gate.close()
 
 

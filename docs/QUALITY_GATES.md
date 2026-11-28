@@ -43,7 +43,7 @@ The first seven block, the rest remark.
 |---|---|---|---|
 | SCH-NET | Every pin of a part is on a net or marked not connected, never both. No net ends on a single pin of a part, and no net has ports only (a port is a name, not a load). The net a part names for a pin is the net that lists the pin. | | file |
 | SCH-DRIVE | By the pin types of the library symbols: a net with two or more pins that are all `Input` has nothing to set its level; a net with more than one `Output` pin has outputs driving each other. Other types (passive, power, bidirectional, open, three-state) are not judged. | | file |
-| SCH-PADS | Every part has a footprint with pads. Every pin points at a pad the footprint has. No pad of a part carries pins of different nets. Every pad has a pin, so that it can be connected (all sections of a multi-section component counted). | | file |
+| SCH-PADS | Every part has a footprint with pads. Every pin points at a pad the footprint has. No pad of a part carries pins of different nets. Every pad has a pin, so that it can be connected (all sections of a multi-section component counted). No footprint is a mirror image: the pads with whole numbers, taken in order, run counter-clockwise with Y up. A row of pads or a zigzag header encloses no area and is not judged. | ring covers 20 % of the pads' bounding box | measured: all 17 footprints with three or more pads in DipTrace 5.3's own "IC Logic Comparators" library run counter-clockwise |
 | SCH-RULES | The project's electrical contract, the `schematic` list of the rules file: what the data sheets demand of this design, checked on every run. Without a rules file the gate is NOT_RUN, which blocks. | | the project's contract |
 | SCH-CONTACT | Wires and pin stubs of different nets do not touch: no pin near a foreign pin or wire, no end or corner of a wire on a foreign wire, no wire along a foreign wire. A plain crossing of two wires is not a contact. Symbol glyphs are not conductors and are left to SCH-CLEARANCE. | 0.25 mm | measured: DipTrace reported a pin 0.07 mm from a foreign pin as superimposed and saves a wire of about 0.25 mm as a point |
 | SCH-WIRE-FORM | Every wire starts on a pin and has no `Free` end. An end on another wire names a wire of the same net and sheet by its position in the net's wire list and a point `k` of it, and lies on the segment that ends in point `k`. A pin end sits on the pin tip. Every pin listed in a net has a wire end on its tip. No drawn tree reaches fewer than two pins. | end within 0.001 mm; wire at least 0.5 mm long | measured: DipTrace redraws, on open, every wire whose first end is on a wire or that has a free end, straight through parts; it saves a mid-run joint without a point of its own; it saves a wire of about 0.25 mm as a point, 0.5 mm survives. 0.001 mm is the size of its coordinate rounding. |
@@ -108,6 +108,9 @@ break one unnoticed. Three forms:
 (an interface that is documented but not fitted). SCH-PADS lets these through and names
 them in its numbers; a name that is no part of the schematic fails.
 
+`clockwise_footprints` is a list of footprint names whose data sheet numbers the pads
+clockwise; SCH-PADS does not call these mirror images.
+
 `nets` holds the currents for PCB-WIDTH. Net names may be shell patterns; `copper_oz`
 defaults to 1 and `temperature_rise_c` to 10:
 
@@ -140,8 +143,9 @@ A gate never passes what it could not measure in silence; it reports the count o
   symbols; a symbol drawn with every pin `Passive` passes it. What a part needs beyond
   that (straps, pull-ups, decoupling, configuration pins) is checked only where the
   project's contract says so: SCH-RULES is as complete as the review that wrote it.
-- SCH-PADS checks that pins and pads match each other, not that the footprint matches the
-  part's package.
+- SCH-PADS checks that pins and pads match each other and that the pad numbers run the way
+  DipTrace's do, not that the footprint matches the part's package. A connector whose pads
+  stand in a row can be a mirror image and pass: compare it with its drawing.
 - A marking whose `Align` is not `Position` is placed by DipTrace; its place is not in the
   file. SCH-TEXT, SCH-LABEL-OWNER and PCB-SILK report the count of such markings.
 - Pin numbers are not modelled (count reported). Pin names are assumed to start 1 mm

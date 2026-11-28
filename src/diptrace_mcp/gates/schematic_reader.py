@@ -176,6 +176,8 @@ class Schematic:
     stats: dict[str, Any]
     # footprint style -> (name, {pad Id: pad number}); only footprints the file carries
     patterns: dict[str, tuple[str, dict[str, str]]] = field(default_factory=dict)
+    # footprint style -> {pad number: (x, y)} in the footprint's own frame, Y up
+    pad_places: dict[str, dict[str, Point]] = field(default_factory=dict)
 
     def sheet_ids(self) -> list[str]:
         return sorted(self.sheets, key=lambda s: (len(s), s))
@@ -396,6 +398,12 @@ def read_schematic(path: Path) -> Schematic:
                 pattern.findtext("Name") or "",
                 {pad.get("Id") or "": pad.findtext("Number") or ""
                  for pad in pattern.findall("Pads/Pad")})
+            for pattern in root.findall("Library/Library/Patterns/Pattern")
+        },
+        pad_places={
+            pattern.get("PatternStyle") or "": {
+                pad.findtext("Number") or "": (_f(pad, "X"), _f(pad, "Y"))
+                for pad in pattern.findall("Pads/Pad")}
             for pattern in root.findall("Library/Library/Patterns/Pattern")
         },
     )

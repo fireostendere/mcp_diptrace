@@ -18,8 +18,10 @@ from typing import Any
 SCHEMATIC_LIBRARY = """
 <Library Type="DipTrace-ComponentLibrary" Units="mm">
 <Library Type="DipTrace-PatternLibrary" Units="mm"><Patterns>
- <Pattern PatternStyle="Chip"><Name>R_0603</Name><Pads><Pad Id="1"><Number>1</Number></Pad>
-  <Pad Id="2"><Number>2</Number></Pad></Pads></Pattern></Patterns></Library><Components>
+ <Pattern PatternStyle="Chip"><Name>R_0603</Name><Pads>
+  <Pad Id="1" X="-0.8" Y="0"><Number>1</Number></Pad>
+  <Pad Id="2" X="0.8" Y="0"><Number>2</Number></Pad></Pads></Pattern></Patterns></Library>
+<Components>
  <Component Id="0" ComponentStyle="TwoPin"><Part Id="0" RefDes="R" PartType="Normal">
   <Pattern Style="Chip"/><Pins>
    <Pin X="-2.54" Y="0" Orientation="0" Length="2.54" ElectricType="Passive" ShowName="N"
