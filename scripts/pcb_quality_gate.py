@@ -13,18 +13,9 @@ from diptrace_mcp.quality_gate import (  # noqa: E402
     main,
     parse_fields,
     parse_handoff,
-    run_board_qc,
-    run_schematic_review,
 )
 
-__all__ = [
-    "check_order",
-    "main",
-    "parse_fields",
-    "parse_handoff",
-    "run_board_qc",
-    "run_schematic_review",
-]
+__all__ = ["check_order", "main", "parse_fields", "parse_handoff"]
 
 if __name__ == "__main__":
     raise SystemExit(main())

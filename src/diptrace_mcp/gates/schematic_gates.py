@@ -168,6 +168,7 @@ def _geometry_limits(gate: GateResult, sch: Schematic) -> None:
     boxed = sch.stats["shapes_as_bounding_box"]
     gate.numbers["curved_shapes_as_box"] = sum(boxed.values())
     gate.numbers["curved_shapes_by_type"] = boxed
+    gate.numbers["parts_flipped_and_turned"] = sch.stats["parts_flipped_and_rotated"]
 
 
 def _pinned(wire: Wire) -> dict[int, str]:

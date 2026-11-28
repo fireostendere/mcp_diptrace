@@ -4,6 +4,8 @@ Conventions, checked on DipTrace 5.3 files: Y points up, the sheet origin is the
 of the page, a part is flipped in its own frame, then rotated counter-clockwise by
 ``Angle`` radians, a pin runs from its base ``(X, Y)`` by ``Length`` in the direction
 ``(-cos, sin)`` of ``Orientation`` degrees, and a marking offset is in sheet axes.
+``Sheet="n"`` on a part, wire or shape is the position of the sheet in the list, as in
+the rest of this package; DipTrace's own files number their sheets that way.
 """
 
 from __future__ import annotations
@@ -221,7 +223,7 @@ def read_schematic(path: Path) -> Schematic:
 
     sheets: dict[str, Sheet] = {}
     for item in sch.findall("SheetSettings/Sheets/Sheet"):
-        sid = item.findtext("Id") or str(len(sheets))
+        sid = str(len(sheets))  # parts and wires name a sheet by its position in this list
         w, h = float(item.findtext("SheetWidth") or 0), float(item.findtext("SheetHeight") or 0)
         left, right, top, bottom = (float(item.findtext(side + "Margin") or 0)
                                     for side in ("Left", "Right", "Top", "Bottom"))
