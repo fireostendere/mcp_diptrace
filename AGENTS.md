@@ -180,9 +180,17 @@ Verify the handoff mechanically before resuming or handing off:
 checks gate-table ordering, recorded SHAs against the files on disk, and the
 stage's design gates ([docs/QUALITY_GATES.md](docs/QUALITY_GATES.md)); non-zero
 exit means BLOCKED. A gate that FAILs blocks, and so does one that was NOT_RUN.
+Gates come in two classes. What can stop the circuit or the board from working
+(netlist, pin types, footprints, the project's electrical contract, conductors
+in contact, what DipTrace does with the file, copper) is a FAIL and must be
+fixed. How the drawing reads (labels, spacing, crossings, trace angles, silk)
+is a REMARK: fix it when it is cheap, never loop on it, never trade it against
+a blocking finding.
 Gate the stage you are in: the handoff's `Gate stage:`, `Input schematic:` and
 `Current board:` lines name the stage and files, `Native evidence:` the folder
-of the native run and `Width rules:` the net currents (CLI flags override them).
+of the native run and `Design rules:` the project's JSON with the electrical
+contract (`schematic`) and the net currents (`nets`); CLI flags override them.
+A schematic without a contract does not pass: SCH-RULES is then NOT_RUN.
 In the schematic stage no board is needed and the SCH-* gates run instead of
 the PCB-* gates. `--offline` lets NOT_RUN gates through and says so; that is a
 working check, not an acceptance. Point these lines at the files being built,

@@ -7,14 +7,26 @@ import math
 from pathlib import Path
 
 import pytest
-from gates_synthetic import LABELS, Sch, base_schematic, native_schematic_run
+from gates_synthetic import (
+    LABELS,
+    Sch,
+    base_schematic,
+    complete_schematic,
+    contract,
+    native_schematic_run,
+)
 
 from diptrace_mcp.gates import GateResult, run_gates
 from diptrace_mcp.gates.text import text_size
 
+# The netlist gates have their own tests below; the drawing tests bend a toy netlist.
+NETLIST = {"SCH-NET", "SCH-DRIVE", "SCH-PADS", "SCH-RULES"}
+
 
 def failed(path: Path, native: Path | None = None) -> set[str]:
-    return {gate.id for gate in run_gates(path, native=native) if gate.status == "FAIL"}
+    """Gates with findings, blocking or not, among the gates that look at the drawing."""
+    return {gate.id for gate in run_gates(path, native=native)
+            if gate.status in ("FAIL", "REMARK") and gate.id not in NETLIST}
 
 
 def gate(path: Path, gate_id: str, native: Path | None = None) -> GateResult:
@@ -26,20 +38,24 @@ def messages(result: GateResult) -> str:
 
 
 def test_the_base_schematic_passes_every_gate(tmp_path: Path) -> None:
-    path = base_schematic().write(tmp_path)
-    results = run_gates(path, native=native_schematic_run(tmp_path / "native", path))
-    assert [g.id for g in results] == [
-        "SCH-WIRE-FORM", "SCH-CROSSING", "SCH-CLEARANCE", "SCH-TEXT", "SCH-LABEL-OWNER",
-        "SCH-POWER-UP", "SCH-LOCAL", "SCH-PAGE", "SCH-NATIVE"]
+    path = complete_schematic().write(tmp_path)
+    results = run_gates(path, native=native_schematic_run(tmp_path / "native", path),
+                        rules=contract(tmp_path))
+    assert [(g.id, g.blocks) for g in results] == [
+        ("SCH-NET", True), ("SCH-DRIVE", True), ("SCH-PADS", True), ("SCH-RULES", True),
+        ("SCH-CONTACT", True), ("SCH-WIRE-FORM", True), ("SCH-NATIVE", True),
+        ("SCH-CROSSING", False), ("SCH-CLEARANCE", False), ("SCH-TEXT", False),
+        ("SCH-LABEL-OWNER", False), ("SCH-POWER-UP", False), ("SCH-LOCAL", False),
+        ("SCH-PAGE", False)]
     assert {g.id: g.status for g in results if g.status != "PASS"} == {}
-    assert all(g.numbers["sheets_checked"] == 1 for g in results[:8])
+    assert all(g.numbers["sheets_checked"] == 1 for g in results if "sheets_checked" in g.numbers)
 
 
 def test_results_are_deterministic_and_json_serialisable(tmp_path: Path) -> None:
     path = base_schematic(r1_marks={"RefDes": (4, 1.2), "Value": (0, -12)}).write(tmp_path)
     first = json.dumps([g.to_dict() for g in run_gates(path)], sort_keys=True)
     assert first == json.dumps([g.to_dict() for g in run_gates(path)], sort_keys=True)
-    finding = json.loads(first)[3]["findings"][0]
+    finding = next(g for g in json.loads(first) if g["id"] == "SCH-TEXT")["findings"][0]
     assert set(finding) == {"where", "objects", "message", "at_mm", "measured", "limit"}
     assert finding["where"] == "sheet 0" and finding["limit"] == 0.3
 
@@ -131,7 +147,7 @@ def test_a_wire_across_a_wire_of_another_net_fails_only_the_crossing_gate(tmp_pa
 ])
 def test_crossing_kinds(tmp_path: Path, path: list[tuple[float, float]], kinds) -> None:
     result = gate(_foreign_wire(path).write(tmp_path), "SCH-CROSSING")
-    assert result.status == "FAIL"
+    assert result.status == "REMARK"
     assert {kind: n for kind, n in result.numbers["kinds_per_sheet"]["0"].items() if n} == kinds
 
 
@@ -160,7 +176,8 @@ def _loose_flag(gap: float) -> Sch:
 def test_a_symbol_beside_a_foreign_wire_fails_the_clearance_gate(tmp_path, gap) -> None:
     # 0.07 mm is the distance the exact-hit review let through.
     path = _loose_flag(gap).write(tmp_path)
-    assert failed(path) == {"SCH-CLEARANCE"}
+    # Under 0.25 mm the flag's pin is on the wire for DipTrace: that also blocks.
+    assert failed(path) == {"SCH-CLEARANCE"} | ({"SCH-CONTACT"} if gap < 0.25 else set())
     finding = gate(path, "SCH-CLEARANCE").findings[0]
     assert finding.objects == ("PWR9 symbol", "wire MID #0")
     assert finding.measured == pytest.approx(gap) and finding.limit == 1.0
@@ -267,7 +284,7 @@ def test_a_ground_symbol_the_wrong_way_fails_the_power_gate(tmp_path, sch, said)
 ])
 def test_a_supply_flag_the_wrong_way_fails_the_power_gate(tmp_path, sch, said) -> None:
     result = gate(sch.write(tmp_path), "SCH-POWER-UP")
-    assert result.status == "FAIL" and said in messages(result)
+    assert result.status == "REMARK" and said in messages(result)
     assert result.numbers["supply_flags"] == 1 and result.numbers["ground_symbols"] == 1
 
 

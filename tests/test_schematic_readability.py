@@ -388,7 +388,7 @@ def test_public_mcp_contract_defaults_to_all_sheets_and_preserves_scope(tmp_path
     assert path.read_bytes() == source
 
 
-def test_quality_gate_fails_for_a_crossing_on_an_inactive_sheet(
+def test_quality_gate_reports_a_crossing_on_an_inactive_sheet(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture,
 ):
     root = _root()
@@ -407,10 +407,12 @@ def test_quality_gate_fails_for_a_crossing_on_an_inactive_sheet(
     report = json.loads(capsys.readouterr().out)
     assert report['status'] == 'BLOCKED'
     crossing = next(g for g in report['design_gates'] if g['id'] == 'SCH-CROSSING')
-    assert crossing['status'] == 'FAIL' and crossing['numbers']['sheets_checked'] == 3
+    # A crossing is a remark on the drawing; what blocks here are the gates that did not run.
+    assert crossing['status'] == 'REMARK' and crossing['numbers']['sheets_checked'] == 3
     assert crossing['numbers']['findings_per_sheet'] == {'0': 0, '1': 0, '2': 1}
     assert crossing['findings'][0]['where'] == 'sheet 2'
-    assert any(item.startswith('SCH-CROSSING FAIL: 1 finding(s)') for item in report['blocked'])
+    assert any(item.startswith('SCH-CROSSING REMARK: 1 finding(s)') for item in report['remarks'])
+    assert any(item.startswith('SCH-NATIVE NOT_RUN') for item in report['blocked'])
     assert path.read_bytes() == ET.tostring(root)
 
 

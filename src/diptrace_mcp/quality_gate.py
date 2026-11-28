@@ -7,12 +7,15 @@ Verifies what the prose handoff only claims:
      --stage board (default): the PCB-* gates on the current board;
      --stage schematic: no board is required, the SCH-* gates on the schematic.
      A gate that FAILs blocks, and so does one that was NOT_RUN, such as the
-     native ERC/DRC gate without the folder of a native run. ``--offline`` lets
-     NOT_RUN gates through and says so; that result is not an acceptance.
+     native ERC/DRC gate without the folder of a native run or SCH-RULES without
+     the project's contract. ``--offline`` lets NOT_RUN gates through and says so;
+     that result is not an acceptance. A gate on how the drawing reads ends in
+     REMARK: listed, never a reason to block.
 
 The handoff names the stage and its inputs on plain lines (CLI flags override them):
 ``Gate stage:``, ``Input schematic:``, ``Current board:``, ``Native evidence:`` (folder
-of the native acceptance run) and ``Width rules:`` (JSON for PCB-WIDTH).
+of the native acceptance run) and ``Design rules:`` (JSON of the project:
+contract for SCH-RULES, currents for PCB-WIDTH).
 
 Exit code: 0 = consistent (pending handoff gates are reported, not fatal),
 1 = BLOCKED (reasons listed). docs/QUALITY_GATES.md describes every design gate.
@@ -39,7 +42,7 @@ GATE_ROW = re.compile(r"^\|\s*(\d+)\.\s*(.+?)\s*\|\s*(?:\*\*)?([^|]*?)(?:\*\*)?\
 SHA_LINE = re.compile(r"^(.*?) SHA-256:\s*`([0-9a-f]{64})`", re.MULTILINE)
 # Plain "Label: value" lines naming what this handoff gates; CLI flags override them.
 FIELD_LINE = re.compile(
-    r"^(Gate stage|Input schematic|Current board|Native evidence|Width rules):"
+    r"^(Gate stage|Input schematic|Current board|Native evidence|Design rules):"
     r"[ \t]*`?([^`\n]*?)`?[ \t]*$",
     re.MULTILINE | re.IGNORECASE,
 )
@@ -99,17 +102,21 @@ def sha256_of(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def gate_reasons(results: list[GateResult], *, offline: bool) -> tuple[list[str], list[str]]:
-    """(blocked, pending) lines for the design gates of one file."""
+def gate_reasons(
+    results: list[GateResult], *, offline: bool
+) -> tuple[list[str], list[str], list[str]]:
+    """(blocked, pending, remarks) lines for the design gates of one file."""
     blocked: list[str] = []
     pending: list[str] = []
+    remarks: list[str] = []
     for gate in results:
-        if gate.status == "FAIL":
-            blocked.append(f"{gate.id} FAIL: {len(gate.findings)} finding(s), first: "
-                           f"{gate.findings[0].line()}")
+        if gate.status in ("FAIL", "REMARK"):
+            (blocked if gate.status == "FAIL" else remarks).append(
+                f"{gate.id} {gate.status}: {len(gate.findings)} finding(s), first: "
+                f"{gate.findings[0].line()}")
         elif gate.status == "NOT_RUN":
             (pending if offline else blocked).append(f"{gate.id} NOT_RUN: {gate.note}")
-    return blocked, pending
+    return blocked, pending, remarks
 
 
 def gate_report(
@@ -175,8 +182,9 @@ def main(argv: list[str] | None = None) -> int:
                         help="folder of the native acceptance run of the stage's file "
                         "(default: the handoff's 'Native evidence:' line)")
     parser.add_argument("--rules", type=Path, default=None,
-                        help="JSON with net currents for PCB-WIDTH "
-                        "(default: the handoff's 'Width rules:' line)")
+                        help="JSON of the project: contract for SCH-RULES, "
+                        "net currents for PCB-WIDTH "
+                        "(default: the handoff's 'Design rules:' line)")
     parser.add_argument("--offline", action="store_true",
                         help="let NOT_RUN gates through; the result is then not an acceptance")
     for datum in ("x", "y"):
@@ -226,13 +234,14 @@ def main(argv: list[str] | None = None) -> int:
     target = board if stage == "board" else schematic
     results: list[GateResult] = []
     pending_gates: list[str] = []
+    remarks: list[str] = []
     if target is not None:
         try:
             results = run_gates(target, native=declared(args.native, "native evidence"),
-                                rules=declared(args.rules, "width rules"))
+                                rules=declared(args.rules, "design rules"))
         except (OSError, ValueError, DipTraceMcpError) as error:
             blocked.append(f"design gates cannot read {target.name}: {error}")
-        found, pending_gates = gate_reasons(results, offline=args.offline)
+        found, pending_gates, remarks = gate_reasons(results, offline=args.offline)
         blocked += found
 
     pending = [
@@ -261,6 +270,7 @@ def main(argv: list[str] | None = None) -> int:
             "design_gates": [gate.to_dict() for gate in results],
             "blocked": blocked,
             "pending": pending,
+            "remarks": remarks,
         }, ensure_ascii=False, indent=2, sort_keys=True))
         return 1 if blocked else 0
     for gate in results:
@@ -273,6 +283,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"All findings: python -m diptrace_mcp.gates {target}")
         return 1
     print(f"PASS: handoff consistent, {stage} gates passed")
+    if remarks:
+        print(f"Remarks on the drawing ({len(remarks)} gates, not blocking): "
+              + ", ".join(item.split(",")[0] for item in remarks))
     if args.offline and pending_gates:
         print("OFFLINE: " + "; ".join(pending_gates) + " -- this is not an acceptance")
     if pending:

@@ -16,12 +16,17 @@ from typing import Any
 # A two-pin part 10.16 mm between pin tips, a supply flag (pin down), a ground symbol
 # (pin up) and an arrow port (pin to the left). Pins are 2.54 mm long.
 SCHEMATIC_LIBRARY = """
-<Library Type="DipTrace-ComponentLibrary" Units="mm"><Components>
+<Library Type="DipTrace-ComponentLibrary" Units="mm">
+<Library Type="DipTrace-PatternLibrary" Units="mm"><Patterns>
+ <Pattern PatternStyle="Chip"><Name>R_0603</Name><Pads><Pad Id="1"><Number>1</Number></Pad>
+  <Pad Id="2"><Number>2</Number></Pad></Pads></Pattern></Patterns></Library><Components>
  <Component Id="0" ComponentStyle="TwoPin"><Part Id="0" RefDes="R" PartType="Normal">
-  <Pins>
-   <Pin X="-2.54" Y="0" Orientation="0" Length="2.54" ElectricType="Passive" ShowName="N">
+  <Pattern Style="Chip"/><Pins>
+   <Pin X="-2.54" Y="0" Orientation="0" Length="2.54" ElectricType="Passive" ShowName="N"
+    PadId="1">
     <Name>1</Name><PadNumber>1</PadNumber></Pin>
-   <Pin X="2.54" Y="0" Orientation="180" Length="2.54" ElectricType="Passive" ShowName="N">
+   <Pin X="2.54" Y="0" Orientation="180" Length="2.54" ElectricType="Passive" ShowName="N"
+    PadId="2">
     <Name>2</Name><PadNumber>2</PadNumber></Pin>
   </Pins>
   <Shapes><Shape Type="Rectangle"><Points><Point X="-2.54" Y="-1"/><Point X="2.54" Y="1"/>
@@ -157,6 +162,24 @@ def base_schematic(*, r1_marks: dict[str, tuple[float, float]] | None = None,
     sch.wire("GND", [(x2 + 5.08, y2), (ground_at[0], y2), ground_tip], ("Pin", 1, 1),
              ("Pin", 3, 0))
     return sch
+
+
+def complete_schematic(**options: Any) -> Sch:
+    """The base plus C1 from +5V to GND, so that no net ends on a single pin."""
+    sch = base_schematic(**options)
+    c1 = sch.part("C1", "TwoPin", (10, -15), ["+5V", "GND"], marks=LABELS, value="100n")
+    sch.wire("+5V", [(4.92, -15.0), (-10.0, -15.0), (-10.0, 0.0)], ("Pin", c1, 0), ("Wire", 0, 1))
+    sch.wire("GND", [(15.08, -15.0), (27.0, -15.0), (27.0, 0.0)], ("Pin", c1, 1), ("Wire", 0, 1))
+    return sch
+
+
+def contract(folder: Path) -> Path:
+    """A rules file whose schematic contract the complete schematic keeps."""
+    path = folder / "rules.json"
+    path.write_text(json.dumps({"schematic": [
+        {"pin": "R1.1", "net": "+5V", "why": "the divider hangs on the rail"},
+        {"between": ["+5V", "GND"], "value": "100nF", "min": 1, "why": "decoupling"}]}))
+    return path
 
 
 def native_schematic_run(folder: Path, source: Path, *, erc: str = "no_errors_found",

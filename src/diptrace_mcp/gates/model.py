@@ -5,7 +5,15 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-Status = Literal["PASS", "FAIL", "NOT_RUN"]
+Status = Literal["PASS", "FAIL", "REMARK", "NOT_RUN"]
+
+# The gates on how a drawing reads: labels, spacing, the look of wires and traces. A finding
+# of theirs is a REMARK. Every other gate looks for what can stop the circuit or the board
+# from working or from being made, and a finding of theirs stops the stage.
+REMARK_GATES = frozenset({
+    "SCH-CROSSING", "SCH-CLEARANCE", "SCH-TEXT", "SCH-LABEL-OWNER", "SCH-POWER-UP",
+    "SCH-LOCAL", "SCH-PAGE", "PCB-ANGLES", "PCB-SILK",
+})
 
 
 @dataclass(frozen=True)
@@ -49,6 +57,11 @@ class GateResult:
     limits: dict[str, Any] = field(default_factory=dict)
     findings: list[Finding] = field(default_factory=list)
     note: str = ""  # why NOT_RUN, or what a human has to do next
+    blocks: bool = True  # False: a finding is a REMARK and stops nothing
+
+    def __post_init__(self) -> None:
+        if self.id in REMARK_GATES:
+            self.blocks = False
 
     def add(self, finding: Finding) -> None:
         self.findings.append(finding)
@@ -57,7 +70,7 @@ class GateResult:
         """Sort the findings and derive the status; NOT_RUN stays as set."""
         self.findings.sort(key=Finding.sort_key)
         if self.status != "NOT_RUN":
-            self.status = "FAIL" if self.findings else "PASS"
+            self.status = ("FAIL" if self.blocks else "REMARK") if self.findings else "PASS"
         self.numbers["findings"] = len(self.findings)
         return self
 
@@ -66,6 +79,7 @@ class GateResult:
             "id": self.id,
             "title": self.title,
             "status": self.status,
+            "blocks": self.blocks,
             "numbers": self.numbers,
             "limits": self.limits,
             "note": self.note,

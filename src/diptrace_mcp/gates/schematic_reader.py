@@ -81,6 +81,8 @@ class Pin:
     tip: Point
     not_connected: bool = False
     power: bool = False
+    kind: str = ""  # ElectricType of the library pin: Passive, Input, Output, Power, ...
+    pad: str = ""  # Id of the footprint pad this pin lands on
 
     @property
     def shape(self) -> Shape:
@@ -106,6 +108,7 @@ class Part:
     outline: list[Shape] = field(default_factory=list)
     texts: list[Text] = field(default_factory=list)
     library_pin_count: int = 0  # pins of the whole library component, all sections
+    pattern: str = ""  # footprint style of the library symbol; "" when it has none
 
     @property
     def net(self) -> str | None:
@@ -171,6 +174,8 @@ class Schematic:
     supply_names: frozenset[str]
     ground_names: frozenset[str]
     stats: dict[str, Any]
+    # footprint style -> (name, {pad Id: pad number}); only footprints the file carries
+    patterns: dict[str, tuple[str, dict[str, str]]] = field(default_factory=dict)
 
     def sheet_ids(self) -> list[str]:
         return sorted(self.sheets, key=lambda s: (len(s), s))
@@ -254,12 +259,14 @@ def read_schematic(path: Path) -> Schematic:
         sheet = element.get("Sheet") or "0"
         sheets.setdefault(sheet, Sheet(sheet, sheet, None))
         lib = library.get((style, section))
+        footprint = lib.find("Pattern") if lib is not None else None
         part = Part(
             id=element.get("Id") or "", refdes=element.findtext("RefDes") or "?", sheet=sheet,
             port=lib is not None and lib.get("PartType") == "Net Port", style=style,
             section=section, value=element.findtext("Value") or "",
             name=element.findtext("Name") or "", at=at,
             library_pin_count=pin_counts.get(style, 0),
+            pattern=(footprint.get("Style") or "") if footprint is not None else "",
         )
         parts[part.id] = part
         if lib is None:
@@ -284,6 +291,7 @@ def read_schematic(path: Path) -> Schematic:
                 base=place(base), tip=place(tip),
                 not_connected=index < len(placed) and placed[index].get("NotConnected") == "Y",
                 power=pin.get("ElectricType") == "Power",
+                kind=pin.get("ElectricType") or "", pad=pin.get("PadId") or "",
             ))
             hidden_numbers += show_numbers
             if pin.get("ShowName") == "Y" and part.pins[-1].name:
@@ -383,6 +391,13 @@ def read_schematic(path: Path) -> Schematic:
         frames=frames,
         supply_names=_template(erc, "VCCTemplate"), ground_names=_template(erc, "GNDTemplate"),
         stats=stats,
+        patterns={
+            pattern.get("PatternStyle") or "": (
+                pattern.findtext("Name") or "",
+                {pad.get("Id") or "": pad.findtext("Number") or ""
+                 for pad in pattern.findall("Pads/Pad")})
+            for pattern in root.findall("Library/Library/Patterns/Pattern")
+        },
     )
 
 

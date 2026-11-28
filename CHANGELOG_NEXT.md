@@ -5,6 +5,13 @@ Version `2.0.0` collects everything in this section; none of it is part of those
 
 ## Added
 
+- Design gates in two classes: a gate on what can stop the circuit or the board blocks
+  (FAIL), a gate on how the drawing reads remarks (REMARK, never a reason to stop). New
+  blocking schematic gates: SCH-NET (pins and nets that go nowhere), SCH-DRIVE (inputs
+  without a source, outputs against each other), SCH-PADS (footprint, pin-to-pad, shorts
+  through a shared pad), SCH-RULES (the project's electrical contract from the rules
+  file, `Design rules:` in the handoff) and SCH-CONTACT (wires and pins of different nets
+  in contact).
 - `python -m diptrace_mcp.gates <file>`: nine schematic gates (wire form as DipTrace
   keeps it, crossings, 1 mm clearance to foreign nets, text collisions with the measured
   font size, label ownership, power symbols, local wiring, page, native ERC run) and ten
@@ -119,7 +126,7 @@ Version `2.0.0` collects everything in this section; none of it is part of those
   `run_quality_gate` comes from the new design gates (`diptrace_mcp.gates`,
   `docs/QUALITY_GATES.md`), not from the offline review and the headless QC, which
   passed a schematic with about 30 port symbols on foreign nets. A gate that FAILs or
-  was NOT_RUN blocks; the handoff's `Native evidence:` and `Width rules:` lines name the
+  was NOT_RUN blocks; the handoff's `Native evidence:` and `Design rules:` lines name the
   native run and the net currents; `--offline` lets NOT_RUN gates through and says so.
   The report carries `design_gates` instead of `quality`, `schematic_review` and
   `board_review`; `centerline_x`/`centerline_y` are accepted and ignored;

@@ -4,7 +4,14 @@ import re
 import shutil
 from pathlib import Path
 
-from gates_synthetic import base_board, base_schematic, native_board_run, native_schematic_run
+from gates_synthetic import (
+    base_board,
+    base_schematic,
+    complete_schematic,
+    contract,
+    native_board_run,
+    native_schematic_run,
+)
 
 from diptrace_mcp import quality_gate
 from diptrace_mcp.gates import run_gates
@@ -55,8 +62,9 @@ def _digest(path: Path) -> str:
 
 def _schematic_project(tmp_path: Path, *, native: bool = True) -> Path:
     """A project whose schematic passes every schematic gate, native run included."""
-    schematic = base_schematic().write(tmp_path, "board.dchxml")
-    lines = [f"Input schematic SHA-256: `{_digest(schematic)}`",
+    schematic = complete_schematic().write(tmp_path, "board.dchxml")
+    lines = [f"Design rules: `{contract(tmp_path).name}`",
+             f"Input schematic SHA-256: `{_digest(schematic)}`",
              "| 1. Electrical checks | PENDING | todo |"]
     if native:
         native_schematic_run(tmp_path / "native-01", schematic)
@@ -84,7 +92,7 @@ def test_schematic_stage_passes_a_schematic_that_passes_every_gate(tmp_path, cap
     project = _schematic_project(tmp_path)
     assert quality_gate.main([str(project), "--stage", "schematic"]) == 0
     out = capsys.readouterr().out
-    assert out.count("PASS    SCH-") == 9
+    assert out.count("PASS    SCH-") == 14
     assert "PASS: handoff consistent, schematic gates passed" in out and "OFFLINE" not in out
     # The default board stage still refuses a project without a board.
     assert quality_gate.main([str(project)]) == 1
@@ -92,16 +100,30 @@ def test_schematic_stage_passes_a_schematic_that_passes_every_gate(tmp_path, cap
 
 def test_schematic_stage_blocks_a_failing_gate_and_names_its_first_finding(tmp_path, capsys):
     project = _schematic_project(tmp_path)
-    schematic = base_schematic(r1_marks={"RefDes": (0, 3), "Value": (0, -12)}).write(
+    schematic = complete_schematic(r1_marks={"RefDes": (0, 3), "Value": (0, -12)}).write(
         project, "board.dchxml")
     handoff = project / "PCB_BUILD.md"
     handoff.write_text(re.sub(r"`[0-9a-f]{64}`", f"`{_digest(schematic)}`", handoff.read_text()))
     assert quality_gate.main([str(project), "--stage", "schematic", "--offline"]) == 1
     out = capsys.readouterr().out
-    assert 'SCH-LABEL-OWNER FAIL: 1 finding(s), first: sheet 0: R1 value "10k": label is ' \
-        "too far from its part" in out
     # The native run was made on the earlier bytes, so it no longer vouches for this file.
-    assert "SCH-NATIVE FAIL" in out and "made on another file" in out
+    assert "SCH-NATIVE FAIL: 1 finding(s), first: " in out and "made on another file" in out
+    # The label far from its part is a remark on the drawing: shown, not a reason to block.
+    assert "REMARK  SCH-LABEL-OWNER" in out and "SCH-LABEL-OWNER FAIL" not in out
+
+
+def test_a_remark_does_not_block_the_stage_and_is_listed(tmp_path, capsys):
+    project = _schematic_project(tmp_path, native=False)
+    schematic = complete_schematic(r1_marks={"RefDes": (0, 3), "Value": (0, -12)}).write(
+        project, "board.dchxml")
+    native_schematic_run(project / "native-01", schematic)
+    handoff = project / "PCB_BUILD.md"
+    handoff.write_text("Native evidence: `native-01`\n" + re.sub(
+        r"`[0-9a-f]{64}`", f"`{_digest(schematic)}`", handoff.read_text()))
+    assert quality_gate.main([str(project), "--stage", "schematic", "--json"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["status"] == "CONSISTENT" and report["blocked"] == []
+    assert [item.split(":")[0] for item in report["remarks"]] == ["SCH-LABEL-OWNER REMARK"]
 
 
 def test_handoff_declares_stage_and_files(tmp_path, capsys):
@@ -112,13 +134,14 @@ def test_handoff_declares_stage_and_files(tmp_path, capsys):
     handoff = project / "PCB_BUILD.md"
     handoff.write_text(
         "Gate stage: schematic\nInput schematic: `candidates/board.dchxml`\n"
-        "Current board: <path>\nWidth rules: none\n" + handoff.read_text(encoding="utf-8"),
+        "Current board: <path>\nDesign rules: none\n" + handoff.read_text(encoding="utf-8"),
         encoding="utf-8",
     )
     assert quality_gate.parse_fields(handoff.read_text(encoding="utf-8")) == {
         "gate stage": "schematic",
         "input schematic": "candidates/board.dchxml",
         "native evidence": "native-01",
+        "design rules": "rules.json",
     }
 
     # No flags: the declared candidate is gated, not the ambiguous root glob or a board.
@@ -195,14 +218,16 @@ def test_board_stage_reports_every_gate_of_the_reference_board(tmp_path, capsys)
     report = json.loads(capsys.readouterr().out)
     assert report["status"] == "BLOCKED" and report["stage"] == "board"
     assert {gate["id"]: gate["status"] for gate in report["design_gates"]} == {
-        "PCB-UNROUTED": "PASS", "PCB-ANGLES": "FAIL", "PCB-WIDTH": "FAIL", "PCB-VIAS": "PASS",
-        "PCB-POUR": "PASS", "PCB-STITCH": "PASS", "PCB-SILK": "FAIL", "PCB-DIFFPAIR": "FAIL",
+        "PCB-UNROUTED": "PASS", "PCB-ANGLES": "REMARK", "PCB-WIDTH": "FAIL", "PCB-VIAS": "PASS",
+        "PCB-POUR": "PASS", "PCB-STITCH": "PASS", "PCB-SILK": "REMARK", "PCB-DIFFPAIR": "FAIL",
         "PCB-CLEARANCE": "PASS", "PCB-NATIVE": "FAIL",
     }
     counts = {gate["id"]: gate["numbers"]["findings"] for gate in report["design_gates"]}
     assert (counts["PCB-ANGLES"], counts["PCB-WIDTH"], counts["PCB-SILK"],
             counts["PCB-DIFFPAIR"]) == (10, 2, 18, 1)
-    assert any(item.startswith("PCB-ANGLES FAIL: 10 finding(s), first: ")
+    assert any(item.startswith("PCB-ANGLES REMARK: 10 finding(s), first: ")
+               for item in report["remarks"])
+    assert any(item.startswith("PCB-WIDTH FAIL: 2 finding(s), first: ")
                for item in report["blocked"])
     # The handoff names a native folder that does not exist: that is a failure, not a skip.
     assert any(item.startswith("PCB-NATIVE FAIL") and "cannot be read" in item

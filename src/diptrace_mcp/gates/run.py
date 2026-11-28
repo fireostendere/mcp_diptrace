@@ -3,6 +3,10 @@
     python -m diptrace_mcp.gates <file.dchxml|file.dipxml> [--native <folder>]
                                  [--rules <file.json>] [--json] [--offline]
 
+A gate either blocks or remarks. A blocking gate looks for what can stop the circuit or
+the board from working; its finding is a FAIL. A remarking gate looks at how the drawing
+reads; its finding is a REMARK, printed and counted but never a reason to stop.
+
 Exit 0 only when no gate FAILs and none is NOT_RUN. ``--offline`` lets NOT_RUN pass,
 and the output says so: an offline pass is not an acceptance. Exit 1 when a gate stops
 the file, 2 when the file cannot be read at all.
@@ -29,7 +33,7 @@ def run_gates(
     """All gates for one export; the kind comes from the file, not from its name."""
     kind = DipTraceDocument.load(path, MAX_XML_BYTES).source_type
     if kind == "DipTrace-Schematic":
-        return run_schematic_gates(path, native)
+        return run_schematic_gates(path, native, rules)
     if kind == "DipTrace-PCB":
         return run_board_gates(path, native, rules)
     raise ValueError(f"{path} is a {kind!r} export; the gates read schematics and boards")
@@ -46,7 +50,9 @@ def main(argv: list[str] | None = None) -> int:
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("file", type=Path, help="schematic (.dchxml) or board (.dipxml) export")
     parser.add_argument("--native", type=Path, help="folder of a native acceptance run")
-    parser.add_argument("--rules", type=Path, help="JSON with net currents for PCB-WIDTH")
+    parser.add_argument("--rules", type=Path,
+                        help="JSON of the project: the 'schematic' contract for SCH-RULES, "
+                        "the 'nets' currents for PCB-WIDTH")
     parser.add_argument("--json", action="store_true", help="print one JSON document")
     parser.add_argument("--offline", action="store_true",
                         help="let NOT_RUN gates pass; the result is then not an acceptance")
@@ -71,7 +77,8 @@ def main(argv: list[str] | None = None) -> int:
         for finding in gate.findings:
             print(f"{gate.id}: {finding.line()}")
     print(f"{verdict}: {len(results)} gates, "
-          f"{sum(g.status == 'FAIL' for g in results)} failed, {len(skipped)} not run")
+          f"{sum(g.status == 'FAIL' for g in results)} failed, "
+          f"{sum(g.status == 'REMARK' for g in results)} with remarks, {len(skipped)} not run")
     if args.offline and skipped:
         print(f"OFFLINE: {', '.join(skipped)} not run and let through; "
               "this is not an acceptance of the file")

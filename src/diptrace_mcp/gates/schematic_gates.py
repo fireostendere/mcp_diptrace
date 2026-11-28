@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .electrical_gates import run_electrical_gates
 from .geom import (
     Box,
     Grid,
@@ -41,6 +42,9 @@ TOUCH_TOLERANCE_MM = 0.01  # nearer than this is drawn as contact
 OWN_PIN_TRIM_MM = 0.05  # a wire's last 0.05 mm on its own pin is not "through" that part
 # SCH-CLEARANCE
 CLEARANCE_MM = 1.0
+# SCH-CONTACT. DipTrace reported a pin 0.07 mm from a foreign pin as superimposed and saves
+# a wire of about 0.25 mm as a point: nearer than this, two conductors are one to it.
+CONTACT_MM = 0.25
 PORT_PITCH_MM = 2.54  # two ports of one style at this pin pitch may touch
 # SCH-TEXT
 TEXT_MARGIN_MM = 0.3
@@ -442,6 +446,49 @@ def clearance(scene: Scene) -> GateResult:
     return gate
 
 
+# ------------------------------------------------------------------------ SCH-CONTACT
+
+
+def _ends_touch(a: Shape, b: Shape, limit: float) -> bool:
+    """An end or corner of one wire segment lies on the other: drawn as a junction."""
+    pa, pb = a.points, b.points
+    if len(pa) < 2 or len(pb) < 2:
+        return distance(a, b) < limit
+    return (any(point_segment_distance(p, pb[0], pb[1]) < limit for p in pa)
+            or any(point_segment_distance(p, pa[0], pa[1]) < limit for p in pb))
+
+
+def contact(scene: Scene) -> GateResult:
+    """Wires and pin stubs only: a symbol's glyph is a picture, these are the circuit."""
+    gate = GateResult("SCH-CONTACT", "wires and pins of different nets do not touch",
+                      limits={"contact_mm": CONTACT_MM})
+    worst = _Worst()
+    checked = 0
+    for sheet in scene.sheets():
+        for a, b in scene.pairs(sheet, CONTACT_MM, frozenset({"wire", "pin"}),
+                                frozenset({"wire", "pin"})):
+            if a.nets & b.nets or (a.kind == "pin" and b.kind == "pin" and a.part == b.part):
+                continue
+            if a.kind == "pin" and not a.nets and b.kind == "pin" and not b.nets:
+                continue  # two unconnected pins: SCH-NET decides about each
+            checked += 1
+            both_wires = a.kind == "wire" and b.kind == "wire"
+            if both_wires and not _ends_touch(a.shape, b.shape, CONTACT_MM):
+                continue  # a plain crossing joins nothing; SCH-CROSSING remarks on it
+            gap = distance(a.shape, b.shape)
+            if gap < CONTACT_MM:
+                worst.add(Finding(_where(sheet), (a.label, b.label),
+                                  "two nets drawn in contact: DipTrace and a reader take "
+                                  "this for a connection",
+                                  at=nearest_point(a.shape, b.shape), measured=gap,
+                                  limit=CONTACT_MM), tuple(sorted((a.label, b.label))))
+    worst.into(gate)
+    gate.numbers["pairs_measured"] = checked
+    gate.close()
+    _per_sheet(gate, scene.sheets())
+    return gate
+
+
 # --------------------------------------------------------------------------- SCH-TEXT
 
 
@@ -743,9 +790,13 @@ def native(sch: Schematic, folder: Path | None) -> GateResult:
     return gate.close()
 
 
-def run_schematic_gates(path: Path, native_folder: Path | None = None) -> list[GateResult]:
+def run_schematic_gates(
+    path: Path, native_folder: Path | None = None, rules_file: Path | None = None
+) -> list[GateResult]:
+    """First the gates that can stop the circuit, then the remarks on the drawing."""
     sch = read_schematic(path)
     scene = Scene(sch)
-    return [wire_form(scene), crossing(scene), clearance(scene), text(scene),
-            label_owner(scene), power_up(scene), local(scene), page(scene),
-            native(sch, native_folder)]
+    return [*run_electrical_gates(sch, rules_file), contact(scene), wire_form(scene),
+            native(sch, native_folder),
+            crossing(scene), clearance(scene), text(scene), label_owner(scene),
+            power_up(scene), local(scene), page(scene)]

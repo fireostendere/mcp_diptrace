@@ -16,7 +16,8 @@ from diptrace_mcp.gates.board_reader import read_board
 
 
 def failed(path: Path, **options: Path) -> set[str]:
-    return {gate.id for gate in run_gates(path, **options) if gate.status == "FAIL"}
+    return {gate.id for gate in run_gates(path, **options)
+            if gate.status in ("FAIL", "REMARK")}
 
 
 def gate(path: Path, gate_id: str, **options: Path) -> GateResult:

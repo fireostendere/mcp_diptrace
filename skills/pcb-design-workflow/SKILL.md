@@ -103,9 +103,12 @@ no board is required and the SCH-* design gates run instead of the PCB-* gates. 
 gate a new revision against a protected historical board. Physical qualification (compliance,
 ESD, thermal, measured current) belongs to bring-up and never blocks a design gate.
 Non-zero is BLOCKED. Exit zero checks hash/order consistency and the stage's design
-gates (`docs/QUALITY_GATES.md`). A gate that was not run blocks: name the folder of the
-native run on a `Native evidence:` line and, for PCB-WIDTH, the net currents on a
-`Width rules:` line; `--offline` lets NOT_RUN gates through and is not an acceptance.
+gates (`docs/QUALITY_GATES.md`). Gates on what can stop the circuit or the board FAIL
+and must be fixed; gates on how the drawing reads only REMARK: do not loop on them. A
+gate that was not run blocks: name the folder of the native run on a `Native evidence:`
+line and the project's rules file on a `Design rules:` line (the electrical contract for
+SCH-RULES, the net currents for PCB-WIDTH); `--offline` lets NOT_RUN gates through and
+is not an acceptance.
 The gates do not check via-in-pad, so independently enforce the no-via-in-pad rule.
 If only the wheel is installed, call `run_quality_gate(project_dir=...)`: it runs the
 same packaged checker and returns the same report (`status` is `CONSISTENT` or
