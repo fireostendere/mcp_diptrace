@@ -316,6 +316,7 @@ src/diptrace_mcp/gates/__init__.py
 src/diptrace_mcp/gates/__main__.py
 src/diptrace_mcp/gates/board_gates.py
 src/diptrace_mcp/gates/board_reader.py
+src/diptrace_mcp/gates/electrical_gates.py
 src/diptrace_mcp/gates/geom.py
 src/diptrace_mcp/gates/model.py
 src/diptrace_mcp/gates/run.py
@@ -533,6 +534,7 @@ tests/test_foundation.py
 tests/test_frozen_server_smoke.py
 tests/test_gates_board.py
 tests/test_gates_cli.py
+tests/test_gates_electrical.py
 tests/test_gates_schematic.py
 tests/test_geometry.py
 tests/test_geometry_edge_coverage.py
