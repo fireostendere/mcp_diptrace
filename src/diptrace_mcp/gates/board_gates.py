@@ -28,6 +28,9 @@ from .text import GROUND_NAME, SUPPLY_NAME
 
 # PCB-UNROUTED
 CONTACT_TOLERANCE_MM = 0.001  # copper nearer than this is joined
+# DipTrace's router sets copper at exactly the clearance and the file keeps four decimals:
+# its own traces measure 0.19997 mm against a 0.2 mm rule. Half a micrometre is rounding.
+CLEARANCE_ROUNDING_MM = 0.0005
 # PCB-ANGLES
 ANGLE_TOLERANCE_DEG = 0.5
 ANGLE_MIN_SEGMENT_MM = 0.01  # a shorter segment is coordinate rounding, not a direction
@@ -566,7 +569,7 @@ def clearance(layout: Layout) -> GateResult:
             pairs += 1
             limit = need(layer, a.kind, b.kind)
             gap = distance(a.shape, b.shape)
-            if gap < limit - 1e-9:
+            if gap < limit - CLEARANCE_ROUNDING_MM:
                 kinds["-".join(sorted((a.kind, b.kind)))] += 1
                 worst.add((where, *sorted((a.label, b.label))), Finding(
                     where, (a.label, b.label, a.net or "no net", b.net or "no net"),

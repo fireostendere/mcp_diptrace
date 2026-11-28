@@ -309,6 +309,14 @@ def test_copper_too_close_fails_the_clearance_gate(tmp_path, net, points, said, 
     assert all(f.limit == 0.2 for f in result.findings)
 
 
+@pytest.mark.parametrize(("y", "clear"), [(10.94997, True), (10.94, False)])
+def test_a_gap_within_file_rounding_of_the_clearance_is_no_finding(tmp_path, y, clear) -> None:
+    # DipTrace's own router leaves 0.19997 mm against a 0.2 mm rule: four decimals in the file.
+    pcb = base_board()
+    pcb.trace("+5V", [(7, 10), (7, y, 0, 0.5), (11, y, 0, 0.5)])
+    assert ("PCB-CLEARANCE" not in failed(pcb.write(tmp_path))) is clear
+
+
 def test_clearance_is_not_run_without_a_value_in_the_file(tmp_path: Path) -> None:
     path = tmp_path / "board.dipxml"
     path.write_bytes(re.sub(rb"<DRC>.*</DRC>", b"", base_board().xml()))
