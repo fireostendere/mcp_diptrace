@@ -44,7 +44,7 @@ def test_committed_probe_pack_is_fresh_and_complete() -> None:
     source = SOURCE.read_text(encoding="utf-8")
     questions = parse_open_questions(source)
 
-    assert [question.number for question in questions] == list(range(1, 19))
+    assert [question.number for question in questions] == list(range(1, 20))
     assert render_probe_pack(questions) == GENERATED.read_text(encoding="utf-8")
     generated = GENERATED.read_text(encoding="utf-8")
     assert generated.count("### Operator recipe") == len(questions)

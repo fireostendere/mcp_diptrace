@@ -232,3 +232,17 @@ package-public gate, not a denial of the historical manual campaign.
 **Experiment:** Build a minimal two-level hierarchy with repeated instances/local/global nets/connectors, then export/open-save/re-export and compare paths, IDs, endpoints and logical net membership.
 
 **Who can perform:** Human with DipTrace and a controlled hierarchical schematic.
+
+---
+
+## Q19: How does DipTrace place what the quality gates have to assume?
+
+**Question:** On a bottom-side PCB component, in which local axis is the pattern mirrored and is that before or after `Angle`? In which order does the Schematic apply `HorzFlip`/`VertFlip` and `Angle` to a part that has both? Where does it draw a shown pin name, a pin number and a marking whose `Align` is not `Position`? Which attribute marks a mirrored text on a board? Is `Sheet="n"` on a part or wire the sheet's position in the list or its `Id` when the two differ?
+
+**Why the code depends on it:** `src/diptrace_mcp/quality_gate.py::main` takes its stage decision from the gates. `src/diptrace_mcp/gates/board_reader.py::read_board` mirrors a bottom-side pattern in X before turning it and reads `Mirror`, `Mirrored`, `TextMirror`, `Flip` or `HorzFlip` on a text as mirrored; `src/diptrace_mcp/gates/schematic_reader.py::read_schematic` flips before it turns, starts a pin name 1 mm inside the body, does not model pin numbers and takes `Sheet` as a position. Pad identity on bottom-side parts decides PCB-UNROUTED and PCB-CLEARANCE; the text places decide SCH-TEXT, SCH-LABEL-OWNER and PCB-SILK.
+
+**What is documented:** The counter-clockwise sense of `Angle` on top-side components is settled: DipTrace 5.3's own PDF export of the repository's reference board shows the pads of its quarter-turned parts where the reader puts them. Schematic parts that are only turned or only flipped were checked on wire ends that sit on pin tips. The font size of the vector font was measured on schematic output. `docs/QUALITY_GATES.md` lists the remaining assumptions, and the gates report or fail what they could not place.
+
+**Experiment:** Place an asymmetric three-pad part on the bottom side at 0 and 90 degrees with one trace per pad, a schematic part that is flipped and turned with a wire on each pin, parts with shown pin names, pin numbers and `Auto` markings, a mirrored and a plain board text, and a schematic whose sheets were reordered; save natively, export XML and a PDF, and compare coordinates.
+
+**Who can perform:** Human with licensed DipTrace 5.3 and permission to share the probe files.

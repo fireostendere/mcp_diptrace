@@ -178,12 +178,15 @@ instead of claiming that a checkpoint exists.
 Verify the handoff mechanically before resuming or handing off:
 `PYTHONPATH=src .venv/bin/python scripts/pcb_quality_gate.py <project-dir>`
 checks gate-table ordering, recorded SHAs against the files on disk, and the
-headless QC (`hard_error_count == 0`); non-zero exit means BLOCKED. Gate the
-stage you are in: the handoff's `Gate stage:`, `Input schematic:` and
-`Current board:` lines name the stage and files (CLI flags override them). In
-the schematic stage no board is needed and the full offline schematic review
-replaces board QC. Point these lines at the files being built, never at a
-protected historical revision.
+stage's design gates ([docs/QUALITY_GATES.md](docs/QUALITY_GATES.md)); non-zero
+exit means BLOCKED. A gate that FAILs blocks, and so does one that was NOT_RUN.
+Gate the stage you are in: the handoff's `Gate stage:`, `Input schematic:` and
+`Current board:` lines name the stage and files, `Native evidence:` the folder
+of the native run and `Width rules:` the net currents (CLI flags override them).
+In the schematic stage no board is needed and the SCH-* gates run instead of
+the PCB-* gates. `--offline` lets NOT_RUN gates through and says so; that is a
+working check, not an acceptance. Point these lines at the files being built,
+never at a protected historical revision.
 
 ## Definition of done and stop rules
 
@@ -191,7 +194,9 @@ These rules keep every stage finishable. They decide how evidence is judged;
 they never relax electrical, datasheet, safety or house-style requirements.
 
 - **Schematic stage is PASS** when, on one candidate file: (1) the
-  schematic-stage quality gate exits 0 (zero review errors, no skipped checks);
+  schematic-stage quality gate exits 0 (no gate FAILs, none is NOT_RUN; its
+  SCH-NATIVE gate reads the native run of (2) and (3) and takes only
+  `no_errors_found`);
   (2) a native open/save/re-export keeps every physical pin/pad/net/NC record;
   (3) native ERC reports `no_errors_found`, or `review_required` with the ERC
   client image viewed and reading exactly "No errors found" (record it as

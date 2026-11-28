@@ -4,7 +4,7 @@
 
 This generated pack turns each maintained open question into an operator-facing procedure. It reproduces project-authored question and experiment text; it does not answer the question, authenticate an export, grant provenance, or promote anything into `tests/fixtures/acceptance/`.
 
-It currently contains **18 open probes**. Edit [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md), then regenerate this file.
+It currently contains **19 open probes**. Edit [OPEN_QUESTIONS.md](OPEN_QUESTIONS.md), then regenerate this file.
 
 ## Common capture workflow
 
@@ -499,6 +499,36 @@ Which IDs, paths, connectors and net records must agree for DipTrace to preserve
 Build a minimal two-level hierarchy with repeated instances/local/global nets/connectors, then export/open-save/re-export and compare paths, IDs, endpoints and logical net membership.
 
 **Operator required:** Human with DipTrace and a controlled hierarchical schematic.
+
+**Capture handoff:**
+
+Create a question-specific `diptrace-capture-recipe-v1` by copying the [strict recipe template](evidence_capture/pcb-format-question.recipe.template.json). Replace its generic feature and checklist text only with observations required by the experiment above; do not encode an expected result. Then follow the [interactive capture sequence](EVIDENCE_CAPTURE.md#interactive-run) with distinct `source`, `open_save`, and `reexport` XML files.
+
+The collector applies only when this probe yields all three valid XML roles. Never substitute a screenshot, log, malformed file, or repeated path for a missing role. If the experiment cannot produce the triple, stop the capture and keep the question open; extending the evidence schema is a separate reviewed code change.
+
+---
+
+## Q19 — How does DipTrace place what the quality gates have to assume?
+
+[Maintained source question](OPEN_QUESTIONS.md#q19-how-does-diptrace-place-what-the-quality-gates-have-to-assume)
+
+### Unknown to test
+
+On a bottom-side PCB component, in which local axis is the pattern mirrored and is that before or after `Angle`? In which order does the Schematic apply `HorzFlip`/`VertFlip` and `Angle` to a part that has both? Where does it draw a shown pin name, a pin number and a marking whose `Align` is not `Position`? Which attribute marks a mirrored text on a board? Is `Sheet="n"` on a part or wire the sheet's position in the list or its `Id` when the two differ?
+
+### Why the implementation depends on it
+
+`src/diptrace_mcp/quality_gate.py::main` takes its stage decision from the gates. `src/diptrace_mcp/gates/board_reader.py::read_board` mirrors a bottom-side pattern in X before turning it and reads `Mirror`, `Mirrored`, `TextMirror`, `Flip` or `HorzFlip` on a text as mirrored; `src/diptrace_mcp/gates/schematic_reader.py::read_schematic` flips before it turns, starts a pin name 1 mm inside the body, does not model pin numbers and takes `Sheet` as a position. Pad identity on bottom-side parts decides PCB-UNROUTED and PCB-CLEARANCE; the text places decide SCH-TEXT, SCH-LABEL-OWNER and PCB-SILK.
+
+### Documented boundary
+
+The counter-clockwise sense of `Angle` on top-side components is settled: DipTrace 5.3's own PDF export of the repository's reference board shows the pads of its quarter-turned parts where the reader puts them. Schematic parts that are only turned or only flipped were checked on wire ends that sit on pin tips. The font size of the vector font was measured on schematic output. `docs/QUALITY_GATES.md` lists the remaining assumptions, and the gates report or fail what they could not place.
+
+### Operator recipe
+
+Place an asymmetric three-pad part on the bottom side at 0 and 90 degrees with one trace per pad, a schematic part that is flipped and turned with a wire on each pin, parts with shown pin names, pin numbers and `Auto` markings, a mirrored and a plain board text, and a schematic whose sheets were reordered; save natively, export XML and a PDF, and compare coordinates.
+
+**Operator required:** Human with licensed DipTrace 5.3 and permission to share the probe files.
 
 **Capture handoff:**
 
