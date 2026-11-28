@@ -4,15 +4,18 @@
                                  [--rules <file.json>] [--json] [--offline]
 
 Exit 0 only when no gate FAILs and none is NOT_RUN. ``--offline`` lets NOT_RUN pass,
-and the output says so: an offline pass is not an acceptance.
+and the output says so: an offline pass is not an acceptance. Exit 1 when a gate stops
+the file, 2 when the file cannot be read at all.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
+from ..errors import DipTraceMcpError
 from ..xml_document import DipTraceDocument
 from .board_gates import run_board_gates
 from .model import GateResult
@@ -48,7 +51,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--offline", action="store_true",
                         help="let NOT_RUN gates pass; the result is then not an acceptance")
     args = parser.parse_args(argv)
-    results = run_gates(args.file, native=args.native, rules=args.rules)
+    try:
+        results = run_gates(args.file, native=args.native, rules=args.rules)
+    except (OSError, ValueError, DipTraceMcpError) as error:
+        print(f"ERROR: {args.file}: {error}", file=sys.stderr)
+        return 2
     stopped = blocking(results, offline=args.offline)
     skipped = [gate.id for gate in results if gate.status == "NOT_RUN"]
     verdict = "FAIL" if stopped else "PASS"

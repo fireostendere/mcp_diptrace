@@ -577,7 +577,7 @@ def clearance(layout: Layout) -> GateResult:
         for item in layout.layers[layer][0] if edges else []:
             if item.kind not in ("trace", "via"):
                 continue
-            inside = point_in_polygon(item.shape.points[0], board.outline)
+            inside = all(point_in_polygon(p, board.outline) for p in item.shape.points)
             gap = min(distance(item.shape, Shape((p, q))) for p, q in edges)
             if not inside or gap < limit - 1e-9:
                 worst.add((where, item.label, "outline"), Finding(
