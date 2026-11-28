@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from .geom import (
+    Box,
     Grid,
     Point,
     Shape,
@@ -29,7 +30,7 @@ from .geom import (
     segments_cross,
 )
 from .model import Finding, GateResult, not_run
-from .schematic_reader import Part, Pin, Schematic, Text, Wire, read_schematic
+from .schematic_reader import Net, Part, Pin, Schematic, Text, Wire, read_schematic
 from .text import GROUND_NAME
 
 # SCH-WIRE-FORM
@@ -177,22 +178,80 @@ def _pinned(wire: Wire) -> dict[int, str]:
 # --------------------------------------------------------------------------- SCH-WIRE-FORM
 
 
+def _net_trees(net: Net) -> list[tuple[list[Wire], set[tuple[str, int]]]]:
+    """The net's wires grouped into drawn trees, each with the pins its wire ends name."""
+    parent = list(range(len(net.wires)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    first: dict[tuple[str, int], int] = {}
+    for wire in net.wires:
+        for end in wire.ends:
+            if end.kind == "Pin":
+                key = (str(end.obj), end.sub if end.sub is not None else -1)
+                parent[find(wire.index)] = find(first.setdefault(key, wire.index))
+            elif end.kind == "Wire" and end.obj is not None and 0 <= end.obj < len(parent):
+                parent[find(wire.index)] = find(end.obj)
+    trees: dict[int, tuple[list[Wire], set[tuple[str, int]]]] = {}
+    for wire in net.wires:
+        trees.setdefault(find(wire.index), ([], set()))[0].append(wire)
+    for key, index in first.items():
+        trees[find(index)][1].add(key)
+    return [trees[root] for root in sorted(trees)]
+
+
+def _pin_end(sch: Schematic, net: Net, wire: Wire, side: int) -> Iterator[Finding]:
+    end, at = wire.ends[side], wire.points[-side]
+    where, n = _where(wire.sheet), side + 1
+    part = sch.parts.get(str(end.obj))
+    if part is None or end.sub is None or not 0 <= end.sub < len(part.pins):
+        yield Finding(where, (wire.label,), f"end {n} names a pin that is not in the file "
+                      f"(part {end.obj}, pin {end.sub})", at=at)
+        return
+    pin, objects = part.pins[end.sub], (wire.label, part.pins[end.sub].label)
+    off = math.dist(at, pin.tip)
+    if part.sheet != wire.sheet:
+        yield Finding(where, objects, f"end {n} is on a pin of sheet {part.sheet}", at=at)
+    elif off > END_TOLERANCE_MM:
+        yield Finding(where, objects, f"end {n} is off the pin tip", at=at, measured=off,
+                      limit=END_TOLERANCE_MM)
+    if pin.net != net.name:
+        yield Finding(where, objects, f"end {n} is on a pin of net {pin.net or 'none'}", at=at)
+
+
+def _joint_end(net: Net, wire: Wire, side: int) -> Iterator[Finding]:
+    """An end on another wire: wire `obj` of the same net, on the segment ending in point `sub`."""
+    end, at = wire.ends[side], wire.points[-side]
+    where, n = _where(wire.sheet), side + 1
+    known = end.obj is not None and 0 <= end.obj < len(net.wires) and end.obj != wire.index
+    target = net.wires[end.obj] if known and end.obj is not None else None
+    if target is None or end.sub is None or not 0 <= end.sub < len(target.points):
+        yield Finding(where, (wire.label,), f"end {n} names wire {end.obj} point {end.sub}, "
+                      "which the net does not have", at=at)
+        return
+    objects = (wire.label, target.label)
+    off = point_segment_distance(at, target.points[max(end.sub - 1, 0)], target.points[end.sub])
+    if target.sheet != wire.sheet:
+        yield Finding(where, objects, f"end {n} is on a wire of sheet {target.sheet}", at=at)
+    elif off > END_TOLERANCE_MM:
+        yield Finding(where, objects, f"end {n} is not on the segment that ends in point "
+                      f"{end.sub} of its target", at=at, measured=off, limit=END_TOLERANCE_MM)
+    if end.bus is not None and end.bus != net.id:
+        yield Finding(where, objects, f"end {n} names net {end.bus}, the wire is in net {net.id}",
+                      at=at)
+
+
 def wire_form(scene: Scene) -> GateResult:
     sch = scene.sch
     gate = GateResult("SCH-WIRE-FORM", "wires start on a pin and end on a pin or a wire point",
                       limits={"end_tolerance_mm": END_TOLERANCE_MM, "min_wire_mm": MIN_WIRE_MM})
     wires = starts_off_pin = free = 0
     for net in sch.nets:
-        parent: dict[int, int] = {w.index: w.index for w in net.wires}
-
-        def find(i: int, parent: dict[int, int] = parent) -> int:
-            while parent[i] != i:
-                parent[i] = parent[parent[i]]
-                i = parent[i]
-            return i
-
-        on_pin: dict[tuple[str, int], int] = {}
-        pin_ends: list[tuple[int, tuple[str, int]]] = []
+        wired: set[tuple[str, int]] = set()
         for wire in net.wires:
             wires += 1
             where, objects = _where(wire.sheet), (wire.label,)
@@ -204,85 +263,39 @@ def wire_form(scene: Scene) -> GateResult:
                 gate.add(Finding(where, objects, f"starts on {wire.ends[0].kind}, not on a pin: "
                                  "DipTrace redraws such a wire when it opens the file",
                                  at=wire.points[0]))
-            for side, (end, at) in enumerate(zip(wire.ends, (wire.points[0], wire.points[-1]),
-                                                 strict=True)):
+            for side, end in enumerate(wire.ends):
                 if end.kind == "Free":
                     free += 1
-                    gate.add(Finding(where, objects, f"end {side + 1} is free", at=at))
+                    gate.add(Finding(where, objects, f"end {side + 1} is free",
+                                     at=wire.points[-side]))
                 elif end.kind == "Pin":
-                    part = sch.parts.get(str(end.obj))
-                    pin = part.pins[end.sub] if part and end.sub is not None and \
-                        0 <= end.sub < len(part.pins) else None
-                    if part is None or pin is None:
-                        gate.add(Finding(where, objects, f"end {side + 1} names a pin that is not "
-                                         f"in the file (part {end.obj}, pin {end.sub})", at=at))
-                        continue
-                    key = (part.id, pin.index)
-                    if key in on_pin:
-                        parent[find(wire.index)] = find(on_pin[key])
-                    on_pin.setdefault(key, wire.index)
-                    pin_ends.append((wire.index, key))
-                    off = math.dist(at, pin.tip)
-                    if part.sheet != wire.sheet:
-                        gate.add(Finding(where, (wire.label, pin.label),
-                                         f"end {side + 1} is on a pin of sheet {part.sheet}", at=at))
-                    elif off > END_TOLERANCE_MM:
-                        gate.add(Finding(where, (wire.label, pin.label), f"end {side + 1} is off "
-                                         "the pin tip", at=at, measured=off, limit=END_TOLERANCE_MM))
-                    if pin.net != net.name:
-                        gate.add(Finding(where, (wire.label, pin.label), f"end {side + 1} is on a "
-                                         f"pin of net {pin.net or 'none'}", at=at))
+                    wired.add((str(end.obj), end.sub if end.sub is not None else -1))
+                    gate.findings.extend(_pin_end(sch, net, wire, side))
                 elif end.kind == "Wire":
-                    ok = end.obj is not None and 0 <= end.obj < len(net.wires) \
-                        and end.obj != wire.index
-                    target = net.wires[end.obj] if ok and end.obj is not None else None
-                    if target is None or end.sub is None or not \
-                            0 <= end.sub < len(target.points):
-                        gate.add(Finding(where, objects, f"end {side + 1} names wire {end.obj} "
-                                         f"point {end.sub}, which the net does not have", at=at))
-                        continue
-                    parent[find(wire.index)] = find(target.index)
-                    a, b = target.points[max(end.sub - 1, 0)], target.points[end.sub]
-                    off = point_segment_distance(at, a, b)
-                    if target.sheet != wire.sheet:
-                        gate.add(Finding(where, (wire.label, target.label),
-                                         f"end {side + 1} is on a wire of sheet {target.sheet}",
-                                         at=at))
-                    elif off > END_TOLERANCE_MM:
-                        gate.add(Finding(where, (wire.label, target.label), f"end {side + 1} is "
-                                         f"not on the segment that ends in point {end.sub}",
-                                         at=at, measured=off, limit=END_TOLERANCE_MM))
-                    if end.bus is not None and end.bus != net.id:
-                        gate.add(Finding(where, objects, f"end {side + 1} names net {end.bus}, "
-                                         f"the wire is in net {net.id}", at=at))
+                    gate.findings.extend(_joint_end(net, wire, side))
                 elif side == 1:
                     gate.add(Finding(where, objects, f"ends on {end.kind}, not on a pin or a wire",
-                                     at=at))
+                                     at=wire.points[-1]))
             if wire.length < MIN_WIRE_MM:
                 gate.add(Finding(where, objects, "wire is too short, DipTrace may save it as a "
                                  "point", at=wire.points[0], measured=wire.length,
                                  limit=MIN_WIRE_MM))
         for part_id, index in net.pins:
             part = sch.parts.get(part_id)
-            if (part_id, index) in on_pin or part is None or index >= len(part.pins):
-                if part is None or index >= len(part.pins):
-                    gate.add(Finding("schematic", (net.name,), f"the net lists part {part_id} pin "
-                                     f"{index}, which is not in the file"))
-                continue
-            pin = part.pins[index]
-            message = "pin is listed in the net and has no wire on its tip" \
-                if pin.net == net.name else \
-                f"the net lists this pin, the part puts it on net {pin.net or 'none'}"
-            gate.add(Finding(_where(part.sheet), (pin.label, net.name), message, at=pin.tip))
-        trees: dict[int, set[tuple[str, int]]] = defaultdict(set)
-        for index, key in pin_ends:
-            trees[find(index)].add(key)
-        for root in sorted({find(w.index) for w in net.wires}):
-            if len(trees[root]) < 2:
-                wire = net.wires[root]
-                gate.add(Finding(_where(wire.sheet), (wire.label,), "drawn tree of the net "
-                                 f"reaches {len(trees[root])} pin(s), a connection needs two",
-                                 at=wire.points[0] if wire.points else None))
+            if part is None or index >= len(part.pins):
+                gate.add(Finding("schematic", (net.name,), f"the net lists part {part_id} pin "
+                                 f"{index}, which is not in the file"))
+            elif (part_id, index) not in wired:
+                pin = part.pins[index]
+                message = "pin is listed in the net and has no wire on its tip" \
+                    if pin.net == net.name else \
+                    f"the net lists this pin, the part puts it on net {pin.net or 'none'}"
+                gate.add(Finding(_where(part.sheet), (pin.label, net.name), message, at=pin.tip))
+        for tree, pins in _net_trees(net):
+            if len(pins) < 2 and len(tree[0].points) >= 2:
+                gate.add(Finding(_where(tree[0].sheet), (tree[0].label,), "drawn tree of the net "
+                                 f"reaches {len(pins)} pin(s), a connection needs two",
+                                 at=tree[0].points[0]))
     gate.numbers.update(wires=wires, starts_off_pin=starts_off_pin, free_ends=free)
     gate.close()
     _per_sheet(gate, scene.sheets())
@@ -473,11 +486,11 @@ def label_owner(scene: Scene) -> GateResult:
     sch = scene.sch
     gate = GateResult("SCH-LABEL-OWNER", "every label stands by its own part",
                       limits={"reach_mm": LABEL_REACH_MM})
-    boxes: dict[str, list[Part]] = defaultdict(list)
+    boxes: dict[str, list[tuple[Part, Box]]] = defaultdict(list)
     grids: dict[str, Grid] = defaultdict(lambda: Grid(10.0))
     for part in sch.parts.values():
         if part.box is not None:
-            boxes[part.sheet].append(part)
+            boxes[part.sheet].append((part, part.box))
             grids[part.sheet].add(part.box)
     labels = 0
     for part in sch.parts.values():
@@ -494,9 +507,9 @@ def label_owner(scene: Scene) -> GateResult:
                 gate.add(Finding(_where(part.sheet), (mark.label,), "label is too far from its "
                                  "part", at=centre, measured=gap, limit=LABEL_REACH_MM))
                 continue
-            rivals = [(box_gap(mark.box, other.box), other.refdes)  # type: ignore[arg-type]
+            rivals = [(box_gap(mark.box, box), other.refdes)
                       for i in grids[part.sheet].near(mark.box, gap)
-                      for other in [boxes[part.sheet][i]] if other is not part]
+                      for other, box in [boxes[part.sheet][i]] if other is not part]
             rivals = [r for r in rivals if r[0] <= gap]
             if rivals:
                 other_gap, other_ref = min(rivals)
@@ -561,31 +574,8 @@ def power_up(scene: Scene) -> GateResult:
 
 def _trees(sch: Schematic) -> dict[tuple[str, int], frozenset[tuple[str, int]]]:
     """Pin -> the pins its drawn tree reaches (itself included)."""
-    out: dict[tuple[str, int], frozenset[tuple[str, int]]] = {}
-    for net in sch.nets:
-        parent = list(range(len(net.wires)))
-
-        def find(i: int, parent: list[int] = parent) -> int:
-            while parent[i] != i:
-                parent[i] = parent[parent[i]]
-                i = parent[i]
-            return i
-
-        first: dict[tuple[str, int], int] = {}
-        for wire in net.wires:
-            for end in wire.ends:
-                if end.kind == "Pin":
-                    key = (str(end.obj), end.sub or 0)
-                    parent[find(wire.index)] = find(first.setdefault(key, wire.index))
-                elif end.kind == "Wire" and end.obj is not None and 0 <= end.obj < len(parent):
-                    parent[find(wire.index)] = find(end.obj)
-        groups: dict[int, set[tuple[str, int]]] = defaultdict(set)
-        for key, index in first.items():
-            groups[find(index)].add(key)
-        for group in groups.values():
-            for key in group:
-                out[key] = frozenset(group)
-    return out
+    return {key: frozenset(pins) for net in sch.nets for _, pins in _net_trees(net)
+            for key in pins}
 
 
 def local(scene: Scene) -> GateResult:

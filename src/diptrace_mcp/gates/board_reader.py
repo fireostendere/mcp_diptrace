@@ -152,7 +152,9 @@ class Board:
         return self.layers[-1] if layer_name.startswith("Bottom") else self.layers[0]
 
 
-def _pad_shape(style: ET.Element | None, unknown: Counter[str]) -> list[Point] | tuple[Point, Point, float]:
+def _pad_shape(
+    style: ET.Element | None, unknown: Counter[str]
+) -> list[Point] | tuple[Point, Point, float]:
     """Local outline of a pad: a polygon, or (p, q, radius) for a round or obround one."""
     stack = style.find("MainStack") if style is not None else None
     if stack is None:
@@ -212,7 +214,8 @@ def read_board(path: Path) -> Board:
         raise ValueError(f"{path} has no <Board>: not a DipTrace board export")
     lays = board.findall("CopperLayers/Lay")
     layers = [int(lay.get("Id") or i) for i, lay in enumerate(lays)]
-    layer_names = {int(lay.get("Id") or i): lay.findtext("Name") or "" for i, lay in enumerate(lays)}
+    layer_names = {int(lay.get("Id") or i): lay.findtext("Name") or ""
+                   for i, lay in enumerate(lays)}
     if len(layers) >= 1 and not layer_names[layers[0]]:
         layer_names[layers[0]] = "Top"
     if len(layers) >= 2 and not layer_names[layers[-1]]:
@@ -220,7 +223,8 @@ def read_board(path: Path) -> Board:
     nets = {n.get("Id") or "": n.findtext("Name") or "" for n in board.findall("Nets/Net")}
     via_styles = {v.get("Id") or "": (_f(v, "Size"), _f(v, "HoleSize"))
                   for v in board.findall("ViaStyles/ViaStyle")}
-    pad_styles = {s.get("Name") or "": s for s in root.findall("Library/Library/PadStyles/PadStyle")}
+    pad_styles = {s.get("Name") or "": s
+                  for s in root.findall("Library/Library/PadStyles/PadStyle")}
     patterns = {p.get("PatternStyle") or "": p
                 for p in root.findall("Library/Library/Patterns/Pattern")}
     markings = board.find("Settings/Markings")
@@ -327,16 +331,17 @@ def read_board(path: Path) -> Board:
                     pads.append(via(name, here, point.get("ViaStyle")))
                 if i == 0:
                     continue
-                layer = int(point.get("Lay") or pts[i - 1].get("Lay") or 0)
+                copper = int(point.get("Lay") or pts[i - 1].get("Lay") or 0)
                 previous = pts[i - 1]
-                if last_layer is not None and layer != last_layer:
-                    turns.append(Turn(name, (_f(previous, "X"), _f(previous, "Y")), trace_id,
+                start = (_f(previous, "X"), _f(previous, "Y"))
+                if last_layer is not None and copper != last_layer:
+                    turns.append(Turn(name, start, trace_id,
                                       previous.get("ViaStyle") not in (None, "-1")))
-                last_layer = layer
+                last_layer = copper
                 arc = point.get("Arc") == "Y"
                 arcs += arc
-                segments.append(Segment(name, layer, _f(point, "Width") or _f(trace, "Width"),
-                                        (_f(previous, "X"), _f(previous, "Y")), here, trace_id, arc))
+                segments.append(Segment(name, copper, _f(point, "Width") or _f(trace, "Width"),
+                                        start, here, trace_id, arc))
             trace_id += 1
 
     pours = [Pour(nets.get(p.get("NetId") or "") or None, int(p.get("Lay") or 0),
@@ -352,12 +357,12 @@ def read_board(path: Path) -> Board:
             if found is not None:
                 texts.append(found)
             continue
-        pts = _points(shape_el)
-        if not pts:
+        drawn = _points(shape_el)
+        if not drawn:
             continue
         if kind not in ("Line", "Polyline", "Polygon"):
-            pts = list(rectangle(box_of(pts)).points)
-        strokes.append((layer, Shape(tuple(pts), _f(shape_el, "LineWidth") / 2.0,
+            drawn = list(rectangle(box_of(drawn)).points)
+        strokes.append((layer, Shape(tuple(drawn), _f(shape_el, "LineWidth") / 2.0,
                                      filled=kind not in ("Line", "Polyline")), label))
 
     outline_el = board.find("BoardOutline")

@@ -196,7 +196,8 @@ def _part_shapes(lib: ET.Element, place: Any, boxed: Counter[str]) -> list[Shape
             boxed[kind] += 1
             shapes.append(rectangle(box_of([place(p) for p in rectangle(box_of(pts)).points])))
         elif kind == "Rectangle" and len(pts) == 2:
-            shapes.append(Shape(tuple(place(p) for p in rectangle(box_of(pts)).points), filled=True))
+            corners = rectangle(box_of(pts)).points
+            shapes.append(Shape(tuple(place(p) for p in corners), filled=True))
         else:
             shapes.append(Shape(tuple(place(p) for p in pts), filled=kind in FILLED_TYPES))
     return shapes
@@ -211,11 +212,10 @@ def read_schematic(path: Path) -> Schematic:
     markings = sch.find("Settings/Markings")
     default_pt = float((markings.findtext("FontSizeFloat") if markings is not None else None)
                        or DEFAULT_FONT_PT)
-    global_show = {
-        tag: (markings.find(tag + "Global").get("Show") if markings is not None
-              and markings.find(tag + "Global") is not None else None)
-        for tag in ("RefDes", "Value", "Name")
-    }
+    global_show: dict[str, str | None] = {}
+    for tag in ("RefDes", "Value", "Name"):
+        common = markings.find(tag + "Global") if markings is not None else None
+        global_show[tag] = common.get("Show") if common is not None else None
     numbers = sch.find("Settings/PinNumbers")
     numbers_on = numbers is not None and numbers.get("Visible") == "Y"
 
@@ -223,8 +223,8 @@ def read_schematic(path: Path) -> Schematic:
     for item in sch.findall("SheetSettings/Sheets/Sheet"):
         sid = item.findtext("Id") or str(len(sheets))
         w, h = float(item.findtext("SheetWidth") or 0), float(item.findtext("SheetHeight") or 0)
-        left, right = float(item.findtext("LeftMargin") or 0), float(item.findtext("RightMargin") or 0)
-        top, bottom = float(item.findtext("TopMargin") or 0), float(item.findtext("BottomMargin") or 0)
+        left, right, top, bottom = (float(item.findtext(side + "Margin") or 0)
+                                    for side in ("Left", "Right", "Top", "Bottom"))
         area = (-w / 2 + left, -h / 2 + bottom, w / 2 - right, h / 2 - top) if w and h else None
         sheets[sid] = Sheet(sid, item.findtext("Name") or sid, area)
 
@@ -232,10 +232,10 @@ def read_schematic(path: Path) -> Schematic:
     pin_counts: dict[str, int] = {}
     for component in root.findall("Library/Components/Component"):
         style = component.get("ComponentStyle") or ""
-        sections = component.findall("Part")
-        pin_counts[style] = sum(len(s.findall("Pins/Pin")) for s in sections)
-        for index, section in enumerate(sections):
-            library[(style, str(index))] = section
+        symbols = component.findall("Part")
+        pin_counts[style] = sum(len(s.findall("Pins/Pin")) for s in symbols)
+        for index, symbol in enumerate(symbols):
+            library[(style, str(index))] = symbol
 
     net_names = {n.get("Id") or "": n.findtext("Name") or "" for n in sch.findall("Nets/Net")}
     stats: dict[str, Any] = {}
@@ -301,19 +301,18 @@ def read_schematic(path: Path) -> Schematic:
                 continue
             shown = {"Value": part.value, "Name": part.name, "RefDes": part.refdes}.get(
                 shape.get("TextShow") or "")
-            lines = [shown] if shown else [t.text or "" for t in shape.findall("TextLines/TextLine")]
-            block = block_size(lines, _f(shape, "FontSizeFloat") or _f(shape, "FontSize") or default_pt,
-                           _f(shape, "LineSpacing", 1.0))
+            rows = [shown] if shown else _rows(shape)
+            block = block_size(rows, _font(shape, default_pt), _f(shape, "LineSpacing", 1.0))
             corners = text_corners(pts[0], block, shape.get("HorzAlign") or "Left",
                                    shape.get("VertAlign") or "Center", _f(shape, "Angle"))
-            if any(lines):
-                part.texts.append(Text(sheet, "symbol_text", " / ".join(lines),
+            if any(rows):
+                part.texts.append(Text(sheet, "symbol_text", " / ".join(rows),
                                        box_of([place(p) for p in corners]), part))
         body = box_union([s.box for s in part.outline]) if part.outline else (*at, *at)
         points = (_f(element, "MarkingFontSizeFloat") if element.get("CustomMarkingFont") == "Y"
                   else 0.0) or default_pt
-        for tag, role, shown_text in (("RefDes", "refdes", part.refdes), ("Value", "value", part.value),
-                                      ("Name", "name", part.name)):
+        for tag, role, shown_text in (("RefDes", "refdes", part.refdes),
+                                      ("Value", "value", part.value), ("Name", "name", part.name)):
             marking = element.find(tag + "Marking")
             if marking is None or not shown_text or not _visible(marking, global_show[tag]):
                 continue
@@ -348,7 +347,7 @@ def read_schematic(path: Path) -> Schematic:
         nets.append(net)
 
     notes: list[Text] = []
-    lines: list[tuple[str, Shape, str]] = []
+    strokes: list[tuple[str, Shape, str]] = []
     frames: list[tuple[str, Shape, str]] = []
     for shape in sch.findall("Shapes/Shape"):
         sheet, kind, pts = shape.get("Sheet") or "0", shape.get("Type") or "?", _points(shape)
@@ -356,15 +355,14 @@ def read_schematic(path: Path) -> Schematic:
             continue
         label = f"{kind.lower()} #{shape.get('Id')}"
         if kind == "Text":
-            text_lines = [t.text or "" for t in shape.findall("TextLines/TextLine")]
-            block = block_size(text_lines, _f(shape, "FontSizeFloat") or _f(shape, "FontSize")
-                           or default_pt, _f(shape, "LineSpacing", 1.0))
+            rows = _rows(shape)
+            block = block_size(rows, _font(shape, default_pt), _f(shape, "LineSpacing", 1.0))
             corners = text_corners(pts[0], block, shape.get("HorzAlign") or "Left",
                                    shape.get("VertAlign") or "Center", _f(shape, "Angle"))
-            if any(text_lines):
-                notes.append(Text(sheet, "note", " / ".join(text_lines), box_of(corners)))
+            if any(rows):
+                notes.append(Text(sheet, "note", " / ".join(rows), box_of(corners)))
         elif kind in ("Line", "Polyline", "Arrow"):
-            lines.append((sheet, Shape(tuple(pts)), label))
+            strokes.append((sheet, Shape(tuple(pts)), label))
         else:
             frames.append((sheet, rectangle(box_of(pts)), label))
 
@@ -379,11 +377,19 @@ def read_schematic(path: Path) -> Schematic:
         pin_numbers_not_modelled=hidden_numbers,
     )
     return Schematic(
-        path=path, sheets=sheets, parts=parts, nets=nets, notes=notes, lines=lines,
+        path=path, sheets=sheets, parts=parts, nets=nets, notes=notes, lines=strokes,
         frames=frames,
         supply_names=_template(erc, "VCCTemplate"), ground_names=_template(erc, "GNDTemplate"),
         stats=stats,
     )
+
+
+def _rows(shape: ET.Element) -> list[str]:
+    return [line.text or "" for line in shape.findall("TextLines/TextLine")]
+
+
+def _font(shape: ET.Element, default: float) -> float:
+    return _f(shape, "FontSizeFloat") or _f(shape, "FontSize") or default
 
 
 def _int(raw: str | None) -> int | None:
