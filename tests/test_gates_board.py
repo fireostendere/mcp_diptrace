@@ -108,6 +108,22 @@ def test_a_pad_the_poured_copper_does_not_reach_is_not_joined(tmp_path: Path) ->
     assert gate(_poured(island).write(tmp_path), "PCB-UNROUTED").status == "FAIL"
 
 
+def test_a_via_the_poured_copper_does_not_reach_is_a_piece_of_its_own(tmp_path: Path) -> None:
+    # DipTrace's connectivity check counts a stitching via in a pocket the fill left out as an
+    # area of the net; every pad is still joined, so only the via is reported
+    pcb = base_board()
+    pcb.nets["GND"] = []
+    pcb.pours.clear()
+    for layer in (0, 1):
+        pcb.pour(layer, fill=([(1.0, 1.0, 19.0, 16.0, 0)], []))
+    assert gate(pcb.write(tmp_path), "PCB-UNROUTED").status == "PASS"
+    pcb.via("GND", (10.0, 18.0))
+    result = gate(pcb.write(tmp_path), "PCB-UNROUTED")
+    assert result.status == "FAIL" and result.numbers["loose_copper"] == 1
+    assert result.findings[0].objects == ("GND", "via GND (10.00, 18.00)")
+    assert "joins none of the net's pads" in messages(result)
+
+
 def test_a_ratline_over_poured_copper_is_not_an_open(tmp_path: Path) -> None:
     line = '<Ratline X1="15" Y1="10" X2="4.27" Y2="5"/>'
     whole = ([(1.0, 1.0, 19.0, 19.0, 0)], [])

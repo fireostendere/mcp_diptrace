@@ -233,7 +233,23 @@ def unrouted(layout: Layout) -> GateResult:
                              f"net is in {len(groups)} pieces: {len(loose)} pad(s) are not joined "
                              "to the largest piece by traces, vias or a poured pour",
                              at=groups[1][0].at, measured=float(len(groups)), limit=1.0))
-    gate.numbers.update(nets=nets, ratlines=board.ratlines,
+    # A via or trace that joins none of its net's pads: DipTrace's Check Net Connectivity counts
+    # it as an area of its own ("GND is broken (3 areas)" for two stitching vias in pockets the
+    # pour did not reach, run 14 of the fixture's Rev I board).
+    with_pads: dict[str, set[int]] = defaultdict(set)
+    for node, pad in enumerate(board.pads):
+        if pad.net and not pad.via:
+            with_pads[pad.net].add(pieces[node])
+    loose_copper: dict[tuple[str, int], Pad | Segment] = {}
+    items: list[Pad | Segment] = [*board.pads, *board.segments]
+    for node, item in enumerate(items):
+        if item.net in with_pads and pieces[node] not in with_pads[item.net]:
+            loose_copper.setdefault((item.net, pieces[node]), item)
+    for (net, _), item in sorted(loose_copper.items(), key=lambda kv: (kv[0][0], kv[1].label)):
+        gate.add(Finding("board", (net, item.label), "copper that joins none of the net's pads: "
+                         "DipTrace's connectivity check counts it as a piece of its own",
+                         at=item.at if isinstance(item, Pad) else item.a, measured=1.0, limit=0.0))
+    gate.numbers.update(nets=nets, ratlines=board.ratlines, loose_copper=len(loose_copper),
                         ratlines_between_joined_pads=board.ratlines - open_lines,
                         joined_only_through_a_pour=by_pour,
                         pours_without_their_fill_in_the_file=layout.pours_by_outline)
