@@ -473,6 +473,24 @@ def test_native_reads_the_tool_s_evidence_for_the_opened_or_the_saved_file(
     assert (result.numbers["steps"], result.numbers["evidence"]) == (4, name)
 
 
+@pytest.mark.parametrize(("errors", "saved", "status"), [
+    (0, True, "PASS"),  # DipTrace's message could not be read; the saved board lists no error
+    (3, True, "FAIL"),
+    (0, False, "FAIL"),  # the board judged is the one the run opened: it carries no result
+    (None, True, "FAIL"),  # saved without a DRC
+])
+def test_native_takes_the_drc_result_from_the_board_diptrace_saved(
+        tmp_path: Path, errors: int | None, saved: bool, status: str) -> None:
+    pcb = base_board()
+    pcb.design_errors = errors
+    path = pcb.write(tmp_path)
+    run = native_board_run(tmp_path / "run", path, drc="review_required", saved=saved)
+    result = gate(path, "PCB-NATIVE", native=run)
+    assert result.status == status
+    if errors:
+        assert "left 3 error(s) in the board it saved" in messages(result)
+
+
 def test_native_fails_on_a_run_of_another_file(tmp_path: Path) -> None:
     path = base_board().write(tmp_path)
     other = base_board(signal=False).write(tmp_path, "other.dipxml")

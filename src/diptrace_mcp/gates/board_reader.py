@@ -452,6 +452,10 @@ def read_board(path: Path) -> Board:
     class_values = [_f(c, "Clearance") for c in board.findall("NetClasses/NetClass//*[@Clearance]")]
     class_values += [_f(c, "Clearance") for c in board.findall("NetClasses/NetClass[@Clearance]")]
     ratlines = board.find("Ratlines")
+    # DipTrace saves the result of its last DRC with the board: the flag, and one record per error
+    errors = board.find("DesignErrors")
+    stats["drc_done"] = board.findtext("DRC/DRCDone") == "Y"
+    stats["design_errors"] = len(errors) if errors is not None else 0
     stats.update(
         components=components, pads=sum(not p.via for p in pads),
         vias=sum(p.via for p in pads), vias_on_traces=trace_vias, segments=len(segments),

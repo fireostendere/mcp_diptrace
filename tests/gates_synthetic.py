@@ -229,6 +229,7 @@ class Pcb:
         self.fills: list[str] = []
         self.shapes: list[str] = []
         self.ratlines = ""
+        self.design_errors: int | None = None  # a number: DipTrace ran its DRC and saved this many
         self.clearance = 0.2
 
     def _net(self, name: str) -> int:
@@ -287,6 +288,9 @@ class Pcb:
         w, h = self.size
         nets = "".join(f'<Net Id="{i}"><Name>{name}</Name><Traces>{"".join(traces)}</Traces></Net>'
                        for i, (name, traces) in enumerate(self.nets.items()))
+        done = "" if self.design_errors is None else "<DRCDone>Y</DRCDone>"
+        errors = f'<DesignErrors>{"<DesignError/>" * self.design_errors}</DesignErrors>' \
+            if self.design_errors else ""
         rule = (f'TraceToTrace="{self.clearance}" TraceToPad="{self.clearance}" '
                 f'TraceToSmd="{self.clearance}" TraceToVia="{self.clearance}"')
         return (
@@ -296,9 +300,9 @@ class Pcb:
             '<CopperLayers><Lay Id="0"><Name>Top</Name></Lay><Lay Id="1"><Name>Bottom</Name>'
             '</Lay></CopperLayers><ViaStyles><ViaStyle Id="0" Size="0.6" HoleSize="0.3"/>'
             f'</ViaStyles><DRC><LayClearances><LayClearance Lay="0" {rule}/>'
-            f'<LayClearance Lay="1" {rule}/></LayClearances></DRC>'
+            f'<LayClearance Lay="1" {rule}/></LayClearances>{done}</DRC>'
             f'<Components>{"".join(self.components)}</Components>'
-            f"<Ratlines>{self.ratlines}</Ratlines><Nets>{nets}</Nets>"
+            f"{errors}<Ratlines>{self.ratlines}</Ratlines><Nets>{nets}</Nets>"
             f'<CopperPours>{"".join(self.pours)}</CopperPours>'
             f'<CopperPourFills>{"".join(self.fills)}</CopperPourFills>'
             f'<Shapes>{"".join(self.shapes)}</Shapes></Board></Source>').encode()

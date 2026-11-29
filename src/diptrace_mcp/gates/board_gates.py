@@ -833,10 +833,18 @@ def native(board: Board, folder: Path | None) -> GateResult:
              for step in result.get("native_steps", []) if isinstance(step, dict)]
     if not any("refill" in step or "Update All Copper Pours" in step for step in steps):
         fail("the run has no copper pour refill step")
-    if result.get("drc_status") != "pass":
-        fail(f"DipTrace DRC is '{result.get('drc_status')}', required 'pass'")
-    gate.numbers.update(drc=str(result.get("drc_status")), steps=len(steps),
-                        evidence=found[0].name)
+    # The run names its DRC "pass" when it can read DipTrace's message. That message is drawn,
+    # not text, and is recognised at one screen scaling only; otherwise the run says
+    # "review_required". The board DipTrace saved after the DRC carries the result itself.
+    status = str(result.get("drc_status"))
+    saved = digest == result.get("output_xml_sha256") and board.stats["drc_done"]
+    listed = board.stats["design_errors"]
+    if saved and listed:
+        fail(f"DipTrace's DRC left {listed} error(s) in the board it saved")
+    elif status != "pass" and not (status == "review_required" and saved):
+        fail(f"DipTrace DRC is '{status}', required 'pass'")
+    gate.numbers.update(drc=status, steps=len(steps), evidence=found[0].name,
+                        errors_in_the_saved_board=listed if saved else None)
     return gate.close()
 
 
