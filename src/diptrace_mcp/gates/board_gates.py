@@ -7,7 +7,7 @@ import hashlib
 import heapq
 import json
 import math
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -509,10 +509,16 @@ def vias(layout: Layout) -> GateResult:
         if not (turn.has_via or plated(turn.net, turn.at)):
             gate.add(Finding("board", (turn.net, f"trace {turn.net} #{turn.trace}"),
                              "trace changes layer where there is no via", at=turn.at))
+    # the two ends of every trace: a corner inside a trace is no place where it could change layer
+    met: dict[tuple[str, int], Counter[Point]] = defaultdict(Counter)
+    for seg in board.segments:
+        met[seg.net, seg.trace].update((seg.a, seg.b))
     grids: dict[str, Grid] = {}
     ends: dict[str, list[tuple[Point, Segment]]] = defaultdict(list)
     for seg in board.segments:
         for end in (seg.a, seg.b):
+            if met[seg.net, seg.trace][end] > 1:
+                continue
             grids.setdefault(seg.net, Grid(1.0)).add(box_of([end]))
             ends[seg.net].append((end, seg))
     for net, grid in grids.items():

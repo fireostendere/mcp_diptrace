@@ -12,6 +12,8 @@ Version `2.0.0` collects everything in this section; none of it is part of those
   through a shared pad), SCH-RULES (the project's electrical contract from the rules
   file, `Design rules:` in the handoff) and SCH-CONTACT (wires and pins of different nets
   in contact).
+- PCB-VIAS looks for a layer change only where traces end: a corner of a bottom trace
+  under the pad where a top trace ends was reported as a missing via.
 - PCB-NATIVE reads the evidence `pcb_native_acceptance run` really writes (steps by `name`,
   the file under any of its usual names) and accepts the board DipTrace saved after its
   DRC as well as the one it opened. It had been written against a format no tool produced.

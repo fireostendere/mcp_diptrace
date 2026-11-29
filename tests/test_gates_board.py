@@ -282,6 +282,14 @@ def test_two_traces_on_two_layers_must_meet_on_a_via(tmp_path: Path, via_x, expe
         assert "meet where there is no via" in messages(gate(path, "PCB-VIAS"))
 
 
+def test_a_corner_of_a_trace_under_the_end_of_another_is_no_layer_change(tmp_path: Path) -> None:
+    pcb = base_board()
+    # a Bottom GND trace turns a corner right under R2.2 (15, 10), where the Top trace ends
+    pcb.trace("GND", [(17, 5), (15, 5, 1, 0.25), (15, 10, 1, 0.25), (16, 12, 1, 0.25)])
+    result = gate(pcb.write(tmp_path), "PCB-VIAS")
+    assert result.status == "PASS"
+
+
 # ------------------------------------------------------------------------- PCB-POUR
 
 
