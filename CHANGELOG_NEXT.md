@@ -12,6 +12,9 @@ Version `2.0.0` collects everything in this section; none of it is part of those
   through a shared pad), SCH-RULES (the project's electrical contract from the rules
   file, `Design rules:` in the handoff) and SCH-CONTACT (wires and pins of different nets
   in contact).
+- PCB-NATIVE reads the evidence `pcb_native_acceptance run` really writes (steps by `name`,
+  the file under any of its usual names) and accepts the board DipTrace saved after its
+  DRC as well as the one it opened. It had been written against a format no tool produced.
 - The board reader takes a rectangular land with `Corner` as the rounded rectangle it is
   (the radius is that percentage of the shorter side); PCB-CLEARANCE measured to the
   sharp corner before and reported a trace 0.12 mm from a land it cleared by 0.22 mm.

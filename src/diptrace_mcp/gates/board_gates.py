@@ -794,7 +794,11 @@ def clearance(layout: Layout) -> GateResult:
 # --------------------------------------------------------------------------- PCB-NATIVE
 
 
+NATIVE_EVIDENCE = ("result.json", "evidence.json", "*.native-evidence.json")
+
+
 def native(board: Board, folder: Path | None) -> GateResult:
+    """Reads what `python -m diptrace_mcp.pcb_native_acceptance run` writes as its evidence."""
     gate = GateResult("PCB-NATIVE", "DipTrace's own DRC after a pour refill reports nothing")
     if folder is None:
         return not_run(gate.id, gate.title, "no native acceptance folder given (--native)")
@@ -802,23 +806,31 @@ def native(board: Board, folder: Path | None) -> GateResult:
     def fail(message: str) -> None:
         gate.add(Finding("native run", (), message))
 
+    found = [path for pattern in NATIVE_EVIDENCE for path in sorted(folder.glob(pattern))]
     try:
-        result = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+        result = json.loads(found[0].read_text(encoding="utf-8")) if found else None
     except (OSError, ValueError) as error:
-        fail(f"result.json cannot be read: {error}")
+        fail(f"{found[0].name} cannot be read: {error}")
         return gate.close()
+    if not isinstance(result, dict):
+        fail("the evidence of a native run cannot be read: the folder holds none of "
+             + ", ".join(NATIVE_EVIDENCE))
+        return gate.close()
+    # the board judged is the file the run opened or the file DipTrace saved after its DRC
     digest = hashlib.sha256(board.path.read_bytes()).hexdigest()
-    if (result.get("source_sha256") or result.get("project_sha256_before")) != digest:
+    if digest not in (result.get("source_sha256"), result.get("project_sha256_before"),
+                      result.get("output_xml_sha256")):
         fail("the run was made on another file: its recorded SHA-256 does not match")
     if result.get("completed") is not True:
         fail("the run did not complete")
-    steps = [str(step.get("step", "")) for step in result.get("native_steps", [])
-             if isinstance(step, dict)]
+    steps = [str(step.get("name") or step.get("step") or "")
+             for step in result.get("native_steps", []) if isinstance(step, dict)]
     if not any("refill" in step or "Update All Copper Pours" in step for step in steps):
         fail("the run has no copper pour refill step")
     if result.get("drc_status") != "pass":
         fail(f"DipTrace DRC is '{result.get('drc_status')}', required 'pass'")
-    gate.numbers.update(drc=str(result.get("drc_status")), steps=len(steps))
+    gate.numbers.update(drc=str(result.get("drc_status")), steps=len(steps),
+                        evidence=found[0].name)
     return gate.close()
 
 

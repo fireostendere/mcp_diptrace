@@ -334,9 +334,15 @@ def base_board(*, supply_width: float = 0.5, supply_bend: tuple[float, float] = 
 
 
 def native_board_run(folder: Path, source: Path, *, drc: str = "pass",
-                     steps: tuple[str, ...] = ("refill_copper", "drc")) -> Path:
+                     steps: tuple[str, ...] = ("open", "refill_copper", "run_drc", "save"),
+                     name: str = "evidence.json", saved: bool = False) -> Path:
+    """The evidence of `pcb_native_acceptance run` on `source`; `saved`: source is the file
+    DipTrace wrote after its DRC, not the one it opened."""
     folder.mkdir()
-    (folder / "result.json").write_text(json.dumps({
-        "completed": True, "project_sha256_before": hashlib.sha256(source.read_bytes()).hexdigest(),
-        "drc_status": drc, "native_steps": [{"step": step} for step in steps]}), encoding="utf-8")
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    (folder / name).write_text(json.dumps({
+        "completed": True, "project_sha256_before": "0" * 64 if saved else digest,
+        "output_xml_sha256": digest if saved else "1" * 64,
+        "drc_status": drc, "native_steps": [{"name": step, "status": "completed"}
+                                            for step in steps]}), encoding="utf-8")
     return folder

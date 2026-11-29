@@ -74,7 +74,7 @@ about 0.28 mm high per point, so a 9 pt label of 8 characters is about 17 mm wid
 | PCB-SILK | Silk texts: not mirrored on the top side, not turned to read upside down (between 90 and 270 degrees), high enough, not on a pad, via or hole, not on each other, inside the outline. Lines drawn on a silk layer of the board are checked against pads, vias, holes and the outline as well. | 0.8 mm high; the document's `SilkClearance`, else 0 | house; text height from the font model above |
 | PCB-DIFFPAIR | Nets that pair by name, `..._DP`/`..._DM` or `...D+`/`...D-`: trace lengths and the set of layers. | 1.5 mm | house |
 | PCB-CLEARANCE | Gap between a trace or via and a trace, via or pad of another net on the same layer, and between a trace or via and the board outline. A gap within 0.0005 mm of the rule is rounding of the file's four decimals, not a finding. Pad to pad is the footprint's own geometry and is not judged. | the document's `DRC/LayClearances` value for the pair, else `TraceToTrace`, else the net-class clearance; the outline takes `TraceToTrace` | file. NOT_RUN when the file holds no clearance. |
-| PCB-NATIVE | The folder of a native board run: `result.json` is complete, names this file's SHA-256, has a pour refill step and `drc_status` `pass`. | | measured |
+| PCB-NATIVE | The evidence of `python -m diptrace_mcp.pcb_native_acceptance run` in the given folder (`result.json`, `evidence.json` or `*.native-evidence.json`): the run is complete, was made on this file (the file it opened, or the file DipTrace saved after its DRC), has a pour refill step and `drc_status` `pass`. | | measured |
 
 ## Rules file
 

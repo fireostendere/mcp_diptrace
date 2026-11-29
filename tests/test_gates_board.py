@@ -453,6 +453,18 @@ def test_native_fails_on_drc_findings_or_a_run_without_refill(tmp_path, options,
     assert result.status == "FAIL" and said in messages(result)
 
 
+@pytest.mark.parametrize(("name", "saved"), [
+    ("result.json", False), ("evidence.json", True), ("board.native-evidence.json", True),
+])
+def test_native_reads_the_tool_s_evidence_for_the_opened_or_the_saved_file(
+        tmp_path: Path, name: str, saved: bool) -> None:
+    path = base_board().write(tmp_path)
+    run = native_board_run(tmp_path / "run", path, name=name, saved=saved)
+    result = gate(path, "PCB-NATIVE", native=run)
+    assert result.status == "PASS"
+    assert (result.numbers["steps"], result.numbers["evidence"]) == (4, name)
+
+
 def test_native_fails_on_a_run_of_another_file(tmp_path: Path) -> None:
     path = base_board().write(tmp_path)
     other = base_board(signal=False).write(tmp_path, "other.dipxml")
