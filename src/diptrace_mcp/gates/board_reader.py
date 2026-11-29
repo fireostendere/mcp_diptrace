@@ -235,8 +235,19 @@ def _pad_shape(
                 for i in range(ELLIPSE_SIDES)]
     if kind != "Rectangle":
         unknown[kind] += 1
-    return [(ox - w / 2, oy - h / 2), (ox + w / 2, oy - h / 2), (ox + w / 2, oy + h / 2),
-            (ox - w / 2, oy + h / 2)]
+    # Corner: the radius of a rounded rectangle in percent of its shorter side (a 2.24 x 2.22
+    # land with Corner="11.2613" has the 0.25 mm corners of its IPC footprint)
+    r = min(_f(stack, "Corner") / 100.0, 0.5) * min(w, h) if kind == "Rectangle" else 0.0
+    if r <= 1e-9:
+        return [(ox - w / 2, oy - h / 2), (ox + w / 2, oy - h / 2), (ox + w / 2, oy + h / 2),
+                (ox - w / 2, oy + h / 2)]
+    ring: list[Point] = []
+    for i, (sx, sy) in enumerate(((-1, -1), (1, -1), (1, 1), (-1, 1))):
+        cx, cy = ox + sx * (w / 2 - r), oy + sy * (h / 2 - r)
+        start = math.pi + i * math.pi / 2  # each corner is a quarter turn, in five points
+        turns = [start + k * math.pi / 8 for k in range(5)]
+        ring += [(cx + r * math.cos(a), cy + r * math.sin(a)) for a in turns]
+    return ring
 
 
 def _flip_layer(layer: str) -> str:

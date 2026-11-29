@@ -124,6 +124,23 @@ def test_a_ratline_over_poured_copper_is_not_an_open(tmp_path: Path) -> None:
     assert result.status == "FAIL" and result.numbers["pours_without_their_fill_in_the_file"] == 2
 
 
+def test_a_rounded_land_is_read_with_its_corners_cut() -> None:
+    from collections import Counter
+    from xml.etree import ElementTree as ET
+
+    from diptrace_mcp.gates.board_reader import _pad_shape
+
+    style = ET.fromstring('<PadStyle><MainStack Shape="Rectangle" Width="2" Height="1" '
+                          'Corner="25"/></PadStyle>')
+    ring = _pad_shape(style, Counter())
+    assert isinstance(ring, list) and len(ring) == 20
+    # the radius is 25 % of the shorter side: the sharp corner (1, 0.5) lies 0.104 mm outside
+    nearest = min(math.dist(p, (1.0, 0.5)) for p in ring)
+    assert nearest == pytest.approx(0.25 * (2 ** 0.5 - 1), abs=0.005)
+    assert max(x for x, _ in ring) == pytest.approx(1.0)
+    assert max(y for _, y in ring) == pytest.approx(0.5)
+
+
 # ------------------------------------------------------------------------- PCB-ANGLES
 
 

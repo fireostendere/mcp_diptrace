@@ -12,6 +12,9 @@ Version `2.0.0` collects everything in this section; none of it is part of those
   through a shared pad), SCH-RULES (the project's electrical contract from the rules
   file, `Design rules:` in the handoff) and SCH-CONTACT (wires and pins of different nets
   in contact).
+- The board reader takes a rectangular land with `Corner` as the rounded rectangle it is
+  (the radius is that percentage of the shorter side); PCB-CLEARANCE measured to the
+  sharp corner before and reported a trace 0.12 mm from a land it cleared by 0.22 mm.
 - PCB-UNROUTED reads the copper DipTrace poured (`CopperPourFills`: hatch lines by island,
   spokes): a pad of the pour's net that no island reaches is reported as an open, and a
   ratline DipTrace left over two pads the pour joins is not. Before, a pour joined
