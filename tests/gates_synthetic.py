@@ -226,6 +226,7 @@ class Pcb:
         self.components: list[str] = []
         self.nets: dict[str, list[str]] = {}
         self.pours: list[str] = []
+        self.fills: list[str] = []
         self.shapes: list[str] = []
         self.ratlines = ""
         self.clearance = 0.2
@@ -263,14 +264,24 @@ class Pcb:
         self.nets[net].append(f"<Trace><Points>{body}</Points></Trace>")
 
     def pour(self, layer: int, *, net: str = "GND", poured: bool = True,
-             spoke: str = "4 spoke") -> None:
+             spoke: str = "4 spoke", fill: tuple[list[tuple[float, float, float, float]],
+                                                 list[tuple[float, ...]]] | None = None) -> None:
+        """fill: the copper as DipTrace saves it after pouring: boxes (x0, y0, x1, y1, island)
+        hatched every 0.1 mm, and spokes (x1, y1, x2, y2, width, island)."""
         w, h = self.size
         corners = [(0.5, 0.5), (w - 0.5, 0.5), (w - 0.5, h - 0.5), (0.5, h - 0.5)]
         body = "".join(f'<Point X="{x}" Y="{y}"/>' for x, y in corners)
         self.pours.append(
-            f'<CopperPour NetId="{self._net(net)}" Lay="{layer}" '
-            f'Poured="{"Y" if poured else "N"}" Spoke="{spoke}"><Points>{body}</Points>'
-            "</CopperPour>")
+            f'<CopperPour Id="{len(self.pours)}" NetId="{self._net(net)}" Lay="{layer}" '
+            f'Poured="{"Y" if poured else "N"}" Spoke="{spoke}" LineWidth="0.1">'
+            f"<Points>{body}</Points></CopperPour>")
+        if fill is not None:
+            boxes, spokes = fill
+            rows = [(x0, round(y0 + 0.1 * row, 4), x1, island) for x0, y0, x1, y1, island in boxes
+                    for row in range(round((y1 - y0) / 0.1) + 1)]
+            lines = " ".join(f"{x0} {y} {x1} {y} {island}" for x0, y, x1, island in rows)
+            self.fills.append(f'<Fill Id="{len(self.pours) - 1}"><L>{lines}</L><S>'
+                              f'{" ".join(" ".join(map(str, s)) for s in spokes)}</S></Fill>')
 
     def xml(self) -> bytes:
         w, h = self.size
@@ -289,6 +300,7 @@ class Pcb:
             f'<Components>{"".join(self.components)}</Components>'
             f"<Ratlines>{self.ratlines}</Ratlines><Nets>{nets}</Nets>"
             f'<CopperPours>{"".join(self.pours)}</CopperPours>'
+            f'<CopperPourFills>{"".join(self.fills)}</CopperPourFills>'
             f'<Shapes>{"".join(self.shapes)}</Shapes></Board></Source>').encode()
 
     def write(self, folder: Path, name: str = "board.dipxml") -> Path:

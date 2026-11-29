@@ -12,6 +12,10 @@ Version `2.0.0` collects everything in this section; none of it is part of those
   through a shared pad), SCH-RULES (the project's electrical contract from the rules
   file, `Design rules:` in the handoff) and SCH-CONTACT (wires and pins of different nets
   in contact).
+- PCB-UNROUTED reads the copper DipTrace poured (`CopperPourFills`: hatch lines by island,
+  spokes): a pad of the pour's net that no island reaches is reported as an open, and a
+  ratline DipTrace left over two pads the pour joins is not. Before, a pour joined
+  everything of its net inside its outline.
 - PCB-WIDTH follows the current: a net's rule may name the pads the current comes in at
   and the loads with their amperes (`"from"`, `"to"`). Each load's current is carried
   along the widest copper path, a tap to a pull-up carries none, and a short narrow run

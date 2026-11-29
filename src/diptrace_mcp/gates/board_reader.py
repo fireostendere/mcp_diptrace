@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from ..xml_document import DipTraceDocument
-from .geom import Point, Shape, box_of, rectangle, transform
+from .geom import Point, Shape, box_of, distance, rectangle, transform
 from .text import HEIGHT_MM_PER_PT, block_size, text_corners
 
 MAX_XML_BYTES = 128 * 1024 * 1024
@@ -39,6 +39,28 @@ def _f(element: ET.Element, name: str, default: float = 0.0) -> float:
 
 def _points(element: ET.Element) -> list[Point]:
     return [(_f(p, "X"), _f(p, "Y")) for p in element.findall("Points/Point")]
+
+
+def _fill(element: ET.Element | None, line_width: float) -> Fill | None:
+    """<Fill>: <L> holds "x1 y1 x2 y2 island" per hatch line, <S> "x1 y1 x2 y2 width island"
+    per spoke (DipTrace 5.3; seen on boards it poured and saved itself)."""
+    if element is None:
+        return None
+    lines = [float(v) for v in (element.findtext("L") or "").split()]
+    spokes = [float(v) for v in (element.findtext("S") or "").split()]
+    if len(lines) < 5 or len(lines) % 5 or len(spokes) % 6:
+        return None
+    ys = sorted({lines[i + 1] for i in range(0, len(lines), 5)}, reverse=True)
+    pitch = min((a - b for a, b in zip(ys, ys[1:], strict=False)), default=0.0)
+    rows: dict[int, list[tuple[float, float, int]]] = {}
+    for i in range(0, len(lines), 5):
+        x0, y, x1, _, island = lines[i:i + 5]
+        row = round((ys[0] - y) / pitch) if pitch > 0.0 else 0
+        rows.setdefault(row, []).append((min(x0, x1), max(x0, x1), int(island)))
+    return Fill(ys[0], pitch, max(line_width, pitch) / 2.0, rows,
+                [(Shape(((spokes[i], spokes[i + 1]), (spokes[i + 2], spokes[i + 3])),
+                        spokes[i + 4] / 2.0), int(spokes[i + 5]))
+                 for i in range(0, len(spokes), 6)])
 
 
 @dataclass
@@ -100,12 +122,49 @@ class Turn:
 
 
 @dataclass
+class Fill:
+    """The copper DipTrace poured for one pour, as it saves it: hatch lines side by side, each
+    with the number of the island it belongs to, and the spokes into thermally relieved pads."""
+
+    top: float  # y of the first row of lines
+    pitch: float
+    half_line: float
+    rows: dict[int, list[tuple[float, float, int]]]  # row -> (x from, x to, island)
+    spokes: list[tuple[Shape, int]]
+
+    def island_at(self, p: Point) -> int | None:
+        """The island whose copper covers the point."""
+        if self.pitch <= 0.0:
+            return None
+        row = round((self.top - p[1]) / self.pitch)
+        for near in (row, row - 1, row + 1):
+            y = self.top - near * self.pitch
+            if abs(p[1] - y) > self.half_line + 1e-6:
+                continue
+            for x0, x1, island in self.rows.get(near, ()):
+                if x0 - self.half_line <= p[0] <= x1 + self.half_line:
+                    return island
+        return None
+
+    def islands_of(self, shape: Shape, reach: float) -> set[int]:
+        """Islands that cover a point of the shape or send a spoke into it."""
+        found = {island for spoke, island in self.spokes
+                 if spoke.box[0] - reach <= shape.box[2] and shape.box[0] <= spoke.box[2] + reach
+                 and spoke.box[1] - reach <= shape.box[3] and shape.box[1] <= spoke.box[3] + reach
+                 and distance(spoke, shape) <= reach}
+        points = [shape.centre(), *shape.points]
+        points += [((a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0) for a, b in shape.edges()]
+        return found | {i for i in map(self.island_at, points) if i is not None}
+
+
+@dataclass
 class Pour:
     net: str | None
     layer: int
     poured: bool
     spoke: str
     outline: tuple[Point, ...]
+    fill: Fill | None = None  # None: the file does not hold the poured copper
 
 
 @dataclass
@@ -138,6 +197,7 @@ class Board:
     strokes: list[tuple[str, Shape, str]]  # board-level silk and assembly graphics
     holes: list[tuple[Point, float, str]]  # centre, diameter, owner
     ratlines: int
+    ratline_ends: list[tuple[Point, Point]]  # the two pad places of every ratline
     clearances: dict[int | None, dict[str, float]]  # layer (None: all) -> DRC values
     silk_clearance: float | None
     class_clearance: float | None
@@ -344,8 +404,10 @@ def read_board(path: Path) -> Board:
                                         start, here, trace_id, arc))
             trace_id += 1
 
+    fills = {f.get("Id"): f for f in board.findall("CopperPourFills/Fill")}
     pours = [Pour(nets.get(p.get("NetId") or "") or None, int(p.get("Lay") or 0),
-                  p.get("Poured") == "Y", p.get("Spoke") or "", tuple(_points(p)))
+                  p.get("Poured") == "Y", p.get("Spoke") or "", tuple(_points(p)),
+                  _fill(fills.get(p.get("Id")), _f(p, "LineWidth", 0.1)))
              for p in board.findall("CopperPours/CopperPour")]
     for shape_el in board.findall("Shapes/Shape"):
         layer, kind = shape_el.get("Layer") or "", shape_el.get("Type") or "?"
@@ -388,7 +450,10 @@ def read_board(path: Path) -> Board:
     return Board(
         path=path, outline=outline, layers=layers, layer_names=layer_names, pads=pads,
         segments=segments, turns=turns, pours=pours, texts=texts, strokes=strokes, holes=holes,
-        ratlines=len(ratlines) if ratlines is not None else 0, clearances=clearances,
+        ratlines=len(ratlines) if ratlines is not None else 0,
+        ratline_ends=[((_f(line, "X1"), _f(line, "Y1")), (_f(line, "X2"), _f(line, "Y2")))
+                      for line in (ratlines if ratlines is not None else ())],
+        clearances=clearances,
         silk_clearance=_f(drc, "SilkClearance") if drc is not None and drc.get("SilkClearance")
         else None,
         class_clearance=max(class_values) if class_values else None, stats=stats,

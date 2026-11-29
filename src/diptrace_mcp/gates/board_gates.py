@@ -80,6 +80,9 @@ class Layout:
     def __init__(self, board: Board) -> None:
         self.board = board
         self.node_count = len(board.pads) + len(board.segments)
+        self._pour_links: list[tuple[str, int, int]] | None = None
+        self.pour_nodes = 0
+        self.pours_by_outline = 0
         self.layers: dict[int, tuple[list[Copper], Grid]] = {}
         for layer in sorted(set(board.layers) | {s.layer for s in board.segments}):
             items: list[Copper] = []
@@ -95,6 +98,35 @@ class Layout:
             for item in items:
                 grid.add(item.shape.box)
             self.layers[layer] = (items, grid)
+
+    def pour_links(self, nets: set[str] | None = None) -> list[tuple[int, int]]:
+        """(copper node, pour node) for the copper a poured pour of its net joins. With the
+        poured copper in the file (a board DipTrace filled and saved) a pour is as many nodes
+        as it has islands, and copper is joined to the island that covers it or sends a spoke
+        into it. Without it the pour is one node and joins all copper of its net inside its
+        outline, which is more than a real fill reaches."""
+        if self._pour_links is None:
+            links: list[tuple[str, int, int]] = []
+            node = self.node_count
+            for item in self.board.pours:
+                if not (item.poured and item.net and item.layer in self.layers):
+                    continue
+                coppers = [c for c in self.layers[item.layer][0] if c.net == item.net]
+                if item.fill is None:
+                    if len(item.outline) > 2:
+                        links += [(item.net, c.node, node) for c in coppers
+                                  if point_in_polygon(c.shape.centre(), item.outline)]
+                        self.pours_by_outline += 1
+                    node += 1
+                    continue
+                islands: dict[int, int] = {}
+                for c in coppers:
+                    for island in item.fill.islands_of(c.shape, CONTACT_TOLERANCE_MM):
+                        target = islands.setdefault(island, node + len(islands))
+                        links.append((item.net, c.node, target))
+                node += len(islands)
+            self._pour_links, self.pour_nodes = links, node - self.node_count
+        return [(a, b) for net, a, b in self._pour_links if nets is None or net in nets]
 
     def pairs(self, layer: int, reach: float) -> Iterator[tuple[Copper, Copper]]:
         items, grid = self.layers[layer]
@@ -133,10 +165,10 @@ class _Worst:
 # --------------------------------------------------------------------------- PCB-UNROUTED
 
 
-def _islands(layout: Layout, with_pours: bool) -> dict[str, list[list[Pad]]]:
-    """Net -> groups of component pads that copper joins, largest first."""
-    board = layout.board
-    parent = list(range(layout.node_count + len(board.pours)))
+def _pieces(layout: Layout, with_pours: bool) -> list[int]:
+    """For every pad and segment (the nodes of the layout) the piece of copper it is part of."""
+    links = layout.pour_links() if with_pours else []
+    parent = list(range(layout.node_count + layout.pour_nodes))
 
     def find(i: int) -> int:
         while parent[i] != i:
@@ -149,18 +181,17 @@ def _islands(layout: Layout, with_pours: bool) -> dict[str, list[list[Pad]]]:
             if a.net and a.net == b.net and find(a.node) != find(b.node) \
                     and distance(a.shape, b.shape) <= CONTACT_TOLERANCE_MM:
                 parent[find(a.node)] = find(b.node)
-        if not with_pours:
-            continue
-        for index, item in enumerate(board.pours):
-            if not (item.poured and item.layer == layer and item.net and len(item.outline) > 2):
-                continue
-            for copper in layout.layers[layer][0]:
-                if copper.net == item.net and point_in_polygon(copper.shape.centre(), item.outline):
-                    parent[find(copper.node)] = find(layout.node_count + index)
+    for copper_node, pour_node in links:
+        parent[find(copper_node)] = find(pour_node)
+    return [find(node) for node in range(layout.node_count)]
+
+
+def _islands(layout: Layout, pieces: list[int]) -> dict[str, list[list[Pad]]]:
+    """Net -> groups of component pads that copper joins, largest first."""
     groups: dict[str, dict[int, list[Pad]]] = defaultdict(lambda: defaultdict(list))
-    for node, pad in enumerate(board.pads):
+    for node, pad in enumerate(layout.board.pads):
         if pad.net and not pad.via:
-            groups[pad.net][find(node)].append(pad)
+            groups[pad.net][pieces[node]].append(pad)
     return {net: sorted(found.values(), key=lambda g: (-len(g), g[0].label))
             for net, found in groups.items()}
 
@@ -169,10 +200,26 @@ def unrouted(layout: Layout) -> GateResult:
     board = layout.board
     gate = GateResult("PCB-UNROUTED", "every net is joined by copper, no ratlines",
                       limits={"contact_tolerance_mm": CONTACT_TOLERANCE_MM})
-    if board.ratlines:
-        gate.add(Finding("board", (), "the file holds ratlines", measured=float(board.ratlines),
-                         limit=0.0))
-    bare, full = _islands(layout, False), _islands(layout, True)
+    pieces = _pieces(layout, True)
+    bare, full = _islands(layout, _pieces(layout, False)), _islands(layout, pieces)
+    # DipTrace does not take a ratline out of the file when a pour joins its two pads. With the
+    # poured copper in the file those are told apart; without it every ratline counts.
+    open_lines = board.ratlines
+    if board.ratlines and not layout.pours_by_outline and any(p.fill for p in board.pours):
+        cells: dict[tuple[int, int], list[tuple[Point, int]]] = defaultdict(list)
+        for node, pad in enumerate(board.pads):
+            cells[round(pad.at[0] * 10), round(pad.at[1] * 10)].append((pad.at, pieces[node]))
+
+        def pieces_at(p: Point) -> set[int]:  # of the pads whose middle is this point
+            x, y = round(p[0] * 10), round(p[1] * 10)
+            return {piece for i in (x - 1, x, x + 1) for j in (y - 1, y, y + 1)
+                    for at, piece in cells.get((i, j), ()) if math.dist(at, p) <= 0.01}
+
+        open_lines = sum(1 for a, b in board.ratline_ends if not pieces_at(a) & pieces_at(b))
+    if open_lines:
+        gate.add(Finding("board", (), "the file holds ratlines between pads that copper does "
+                         "not join" if open_lines < board.ratlines else "the file holds ratlines",
+                         measured=float(open_lines), limit=0.0))
     nets = by_pour = 0
     for net in sorted(full):
         groups = full[net]
@@ -186,7 +233,10 @@ def unrouted(layout: Layout) -> GateResult:
                              f"net is in {len(groups)} pieces: {len(loose)} pad(s) are not joined "
                              "to the largest piece by traces, vias or a poured pour",
                              at=groups[1][0].at, measured=float(len(groups)), limit=1.0))
-    gate.numbers.update(nets=nets, ratlines=board.ratlines, joined_only_through_a_pour=by_pour)
+    gate.numbers.update(nets=nets, ratlines=board.ratlines,
+                        ratlines_between_joined_pads=board.ratlines - open_lines,
+                        joined_only_through_a_pour=by_pour,
+                        pours_without_their_fill_in_the_file=layout.pours_by_outline)
     _reader_limits(gate, board)
     return gate.close()
 
@@ -281,8 +331,7 @@ def neck_rise_c(amperes: float, width_mm: float, length_mm: float, copper_oz: fl
 
 def _net_copper(layout: Layout, nets: set[str]) -> dict[int, set[int]]:
     """Which copper of the given nets touches which: node -> nodes. A poured pour is a node
-    of its own, joined to the copper of its net that lies in it."""
-    board = layout.board
+    of its own, or one per island of its fill (Layout.pour_links)."""
     touch: dict[int, set[int]] = defaultdict(set)
     for layer in layout.layers:
         for a, b in layout.pairs(layer, CONTACT_TOLERANCE_MM):
@@ -290,14 +339,9 @@ def _net_copper(layout: Layout, nets: set[str]) -> dict[int, set[int]]:
                     and distance(a.shape, b.shape) <= CONTACT_TOLERANCE_MM:
                 touch[a.node].add(b.node)
                 touch[b.node].add(a.node)
-        for index, item in enumerate(board.pours):
-            if not (item.poured and item.layer == layer and item.net in nets
-                    and len(item.outline) > 2):
-                continue
-            for copper in layout.layers[layer][0]:
-                if copper.net == item.net and point_in_polygon(copper.shape.centre(), item.outline):
-                    touch[copper.node].add(layout.node_count + index)
-                    touch[layout.node_count + index].add(copper.node)
+    for copper_node, pour_node in layout.pour_links(nets):
+        touch[copper_node].add(pour_node)
+        touch[pour_node].add(copper_node)
     return touch
 
 
