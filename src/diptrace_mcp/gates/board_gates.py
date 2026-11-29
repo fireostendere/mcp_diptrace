@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import fnmatch
 import hashlib
+import heapq
 import json
 import math
 from collections import defaultdict
@@ -40,6 +41,8 @@ DEFAULT_COPPER_OZ = 1.0
 DEFAULT_TEMPERATURE_RISE_C = 10.0
 IPC2221_K_OUTER, IPC2221_K_INNER, IPC2221_B, IPC2221_C = 0.048, 0.024, 0.44, 0.725
 MIL_PER_OZ, MM_PER_MIL = 1.378, 0.0254
+COPPER_RESISTIVITY_OHM_M = 2.0e-8  # at about 60 degrees C
+COPPER_CONDUCTIVITY_W_MK = 385.0
 # PCB-VIAS
 LAYER_CHANGE_TOLERANCE_MM = 0.01  # two trace ends this close on two layers are one point
 # PCB-STITCH
@@ -226,18 +229,122 @@ def ipc2221_width_mm(amperes: float, copper_oz: float, rise_c: float, outer: boo
     return area_mil2 / (copper_oz * MIL_PER_OZ) * MM_PER_MIL
 
 
-def _rules(path: Path) -> tuple[dict[str, float], float, float]:
+@dataclass(frozen=True)
+class _Feed:
+    """Where a supply net's current comes in and where it goes: pads as "RefDes.pad"."""
+
+    sources: tuple[str, ...]
+    loads: dict[str, float]
+
+
+def _rules(path: Path) -> tuple[dict[str, float], float, float, dict[str, _Feed]]:
     data = json.loads(path.read_text(encoding="utf-8"))
     nets = data.get("nets") if isinstance(data, dict) else None
     if not isinstance(nets, dict) or not nets:
         raise ValueError('it needs {"nets": {"<name or pattern>": <amperes>}}')
     copper = float(data.get("copper_oz", DEFAULT_COPPER_OZ))
     rise = float(data.get("temperature_rise_c", DEFAULT_TEMPERATURE_RISE_C))
-    currents = {str(name): float(value) for name, value in nets.items()}
-    for label, value in (("copper_oz", copper), ("temperature_rise_c", rise), *currents.items()):
-        if not (math.isfinite(value) and value > 0.0):
+    currents: dict[str, float] = {}
+    feeds: dict[str, _Feed] = {}
+    checked: list[tuple[str, float]] = [("copper_oz", copper), ("temperature_rise_c", rise)]
+    for name, value in nets.items():
+        if isinstance(value, dict):
+            sources, loads = value.get("from"), value.get("to")
+            if isinstance(sources, str):
+                sources = [sources]
+            if not (isinstance(sources, list) and sources and isinstance(loads, dict) and loads):
+                raise ValueError(f'{name} needs {{"amps": <amperes>, "from": ["<RefDes.pad>"], '
+                                 '"to": {"<RefDes.pad>": <amperes>}}')
+            feeds[str(name)] = _Feed(tuple(str(s) for s in sources),
+                                     {str(pad): float(amps) for pad, amps in loads.items()})
+            checked += [(f"{name} to {pad}", amps) for pad, amps in feeds[str(name)].loads.items()]
+            value = value.get("amps", sum(feeds[str(name)].loads.values()))
+        currents[str(name)] = float(value)
+        checked.append((str(name), currents[str(name)]))
+    for label, number in checked:
+        if not (math.isfinite(number) and number > 0.0):
             raise ValueError(f"{label} must be a finite number above zero")
-    return currents, copper, rise
+    return currents, copper, rise, feeds
+
+
+def neck_rise_c(amperes: float, width_mm: float, length_mm: float, copper_oz: float,
+                cooled_ends: int) -> float:
+    """How much hotter a narrow run gets than the wider copper it ends on.
+
+    A copper bar heated by its own current and cooled only along itself, into the wider
+    copper at one end (dT = rho I^2 L^2 / (2 k A^2)) or at both (.. / (8 k A^2)). The board
+    under it and the air take heat away too, so the real figure is lower."""
+    area = width_mm * 1e-3 * copper_oz * MIL_PER_OZ * MM_PER_MIL * 1e-3
+    heat = COPPER_RESISTIVITY_OHM_M * amperes ** 2 * (length_mm * 1e-3) ** 2
+    return heat / ((8.0 if cooled_ends >= 2 else 2.0) * COPPER_CONDUCTIVITY_W_MK * area ** 2)
+
+
+def _net_copper(layout: Layout, nets: set[str]) -> dict[int, set[int]]:
+    """Which copper of the given nets touches which: node -> nodes. A poured pour is a node
+    of its own, joined to the copper of its net that lies in it."""
+    board = layout.board
+    touch: dict[int, set[int]] = defaultdict(set)
+    for layer in layout.layers:
+        for a, b in layout.pairs(layer, CONTACT_TOLERANCE_MM):
+            if a.net in nets and a.net == b.net and b.node not in touch[a.node] \
+                    and distance(a.shape, b.shape) <= CONTACT_TOLERANCE_MM:
+                touch[a.node].add(b.node)
+                touch[b.node].add(a.node)
+        for index, item in enumerate(board.pours):
+            if not (item.poured and item.layer == layer and item.net in nets
+                    and len(item.outline) > 2):
+                continue
+            for copper in layout.layers[layer][0]:
+                if copper.net == item.net and point_in_polygon(copper.shape.centre(), item.outline):
+                    touch[copper.node].add(layout.node_count + index)
+                    touch[layout.node_count + index].add(copper.node)
+    return touch
+
+
+def _carried(layout: Layout, touch: dict[int, set[int]], net: str, feed: _Feed, limit: float,
+             gate: GateResult) -> tuple[dict[int, float], dict[str, float]]:
+    """Segment node -> amperes, when every load draws its current along the widest copper
+    path from a source (the shortest of them when several are as wide). Also the narrowest
+    width on each load's path."""
+    board = layout.board
+    first = len(board.pads)
+    named = {f"{pad.owner}.{pad.number}": node for node, pad in enumerate(board.pads)
+             if pad.net == net and not pad.via}
+    for name in (*feed.sources, *feed.loads):
+        if name not in named:
+            gate.add(Finding("rules", (net, name), "rule names no pad of this net"))
+    wide: dict[int, tuple[float, float]] = {}
+    back: dict[int, int | None] = {}
+    heap: list[tuple[float, float, int, int | None]] = [
+        (-math.inf, 0.0, named[name], None) for name in feed.sources if name in named]
+    heapq.heapify(heap)
+    while heap:
+        negative, length, node, origin = heapq.heappop(heap)
+        if node in wide:
+            continue
+        wide[node], back[node] = (-negative, length), origin
+        for other in touch.get(node, ()):
+            if other in wide:
+                continue
+            seg = board.segments[other - first] if first <= other < layout.node_count else None
+            heapq.heappush(heap, (max(negative, -seg.width) if seg else negative,
+                                  length + (seg.length if seg else 0.0), other, node))
+    carried: dict[int, float] = defaultdict(float)
+    narrowest: dict[str, float] = {}
+    for name, amperes in feed.loads.items():
+        at: int | None = named.get(name)
+        if at is None:
+            continue
+        if at not in wide:
+            gate.add(Finding("board", (net, name), "no copper joins this load to the net's source"))
+            continue
+        if math.isfinite(wide[at][0]):
+            narrowest[name] = round(wide[at][0], 3)
+        while at is not None:
+            if first <= at < layout.node_count:
+                carried[at] = min(limit, carried[at] + amperes)
+            at = back[at]
+    return carried, narrowest
 
 
 def width(layout: Layout, rules: Path | None) -> GateResult:
@@ -245,51 +352,92 @@ def width(layout: Layout, rules: Path | None) -> GateResult:
     gate = GateResult("PCB-WIDTH", "power traces are wide enough for their current",
                       limits={"default_supply_width_mm": DEFAULT_SUPPLY_WIDTH_MM})
     currents: dict[str, float] = {}
+    feeds: dict[str, _Feed] = {}
     copper, rise = DEFAULT_COPPER_OZ, DEFAULT_TEMPERATURE_RISE_C
     if rules is not None:
         try:
-            currents, copper, rise = _rules(rules)
+            currents, copper, rise, feeds = _rules(rules)
         except (OSError, ValueError, TypeError) as error:
             gate.add(Finding("rules", (str(rules),), f"rules file cannot be used: {error}"))
             return gate.close()
         gate.limits.update(copper_oz=copper, temperature_rise_c=rise, source="IPC-2221")
-    by_net: dict[str, list[Segment]] = defaultdict(list)
-    for seg in board.segments:
-        by_net[seg.net].append(seg)
+    first = len(board.pads)
+    by_net: dict[str, list[int]] = defaultdict(list)
+    for offset, seg in enumerate(board.segments):
+        if seg.length >= ANGLE_MIN_SEGMENT_MM:
+            by_net[seg.net].append(first + offset)
     names = sorted({pad.net for pad in board.pads if pad.net} | set(by_net))
-    narrowest: dict[str, float] = {}
-    required: dict[str, float] = {}
     outer = {board.layers[0], board.layers[-1]} if board.layers else set()
     for pattern in currents:
         if not any(fnmatch.fnmatchcase(name, pattern) for name in names):
             gate.add(Finding("rules", (pattern,), "rule matches no net of the board"))
+    ruled = {name: next((p for p in (name, *currents) if p in currents
+                         and fnmatch.fnmatchcase(name, p)), None) for name in names}
+    touch = _net_copper(layout, {name for name, match in ruled.items() if match})
+    narrowest: dict[str, float] = {}
+    required: dict[str, float] = {}
+    on_path: dict[str, dict[str, float]] = {}
     for name in names:
-        match = name if name in currents else next(
-            (p for p in currents if fnmatch.fnmatchcase(name, p)), None)
+        match = ruled[name]
         if match is None and (is_ground(name) or not SUPPLY_NAME.match(name)):
             continue
-        segments = [s for s in by_net.get(name, []) if s.length >= ANGLE_MIN_SEGMENT_MM]
-        if not segments:
+        nodes = by_net.get(name, [])
+        if not nodes:
             continue
-        narrowest[name] = min(s.width for s in segments)
-        short: list[tuple[float, int, Segment, float]] = []
-        for seg in segments:
-            need = DEFAULT_SUPPLY_WIDTH_MM if match is None else ipc2221_width_mm(
-                currents[match], copper, rise, seg.layer in outer)
-            required[name] = max(required.get(name, 0.0), need)
-            if seg.width < need - 1e-9:
-                short.append((seg.width - need, seg.trace, seg, need))
-        if short:
-            _, _, seg, need = min(short, key=lambda s: s[:2])
-            basis = "house default for a supply net" if match is None else \
-                f"IPC-2221 for {currents[match]:g} A"
-            gate.add(Finding(board.layer_name(seg.layer), (name, seg.label),
-                             f"{len(short)} segment(s), {sum(s[2].length for s in short):.1f} mm, "
-                             f"are narrower than {need:.2f} mm ({basis})", at=_mid(seg),
-                             measured=seg.width, limit=round(need, 3)))
+        narrowest[name] = min(board.segments[n - first].width for n in nodes)
+        if match is None:  # a supply net by its name, current unknown
+            short = [board.segments[n - first] for n in nodes
+                     if board.segments[n - first].width < DEFAULT_SUPPLY_WIDTH_MM - 1e-9]
+            required[name] = DEFAULT_SUPPLY_WIDTH_MM
+            if short:
+                seg = min(short, key=lambda s: (s.width, s.trace))
+                gate.add(Finding(board.layer_name(seg.layer), (name, seg.label),
+                                 f"{len(short)} segment(s), "
+                                 f"{sum(s.length for s in short):.1f} mm, are narrower than "
+                                 f"{DEFAULT_SUPPLY_WIDTH_MM:.2f} mm (house default for a supply "
+                                 "net)", at=_mid(seg), measured=seg.width,
+                                 limit=DEFAULT_SUPPLY_WIDTH_MM))
+            continue
+        if match in feeds:
+            carried, on_path[name] = _carried(layout, touch, name, feeds[match],
+                                              currents[match], gate)
+        else:  # no path given: every segment may carry the net's whole current
+            carried = dict.fromkeys(nodes, currents[match])
+        need = {n: ipc2221_width_mm(carried[n], copper, rise,
+                                    board.segments[n - first].layer in outer)
+                for n in nodes if carried.get(n, 0.0) > 0.0}
+        required[name] = max(need.values(), default=0.0)
+        narrow = {n for n, value in need.items() if board.segments[n - first].width < value - 1e-9}
+        while narrow:  # one run: narrow segments that touch each other
+            run, edge = set(), [next(iter(narrow))]
+            while edge:
+                node = edge.pop()
+                if node in run:
+                    continue
+                run.add(node)
+                edge += [other for other in touch.get(node, ()) if other in narrow]
+            narrow -= run
+            segs = sorted((board.segments[n - first] for n in run),
+                          key=lambda s: (s.width, s.trace))
+            amperes, wanted = max(carried[n] for n in run), max(need[n] for n in run)
+            cooled = {other for n in run for other in touch.get(n, ()) if other not in run and (
+                other >= layout.node_count or first <= other
+                and board.segments[other - first].width >= wanted - 1e-9)}
+            length = sum(s.length for s in segs)
+            hotter = neck_rise_c(amperes, segs[0].width, length, copper, len(cooled)) if cooled \
+                else math.inf
+            if hotter <= rise:
+                continue
+            said = f"{hotter:.0f} K hotter than the wider copper at {min(len(cooled), 2)} end(s)" \
+                if cooled else "no wider copper at either end"
+            gate.add(Finding(board.layer_name(segs[0].layer), (name, segs[0].label),
+                             f"{len(segs)} segment(s), {length:.1f} mm, are narrower than "
+                             f"{wanted:.2f} mm (IPC-2221 for {amperes:g} A): {said}",
+                             at=_mid(segs[0]), measured=segs[0].width, limit=round(wanted, 3)))
     gate.numbers.update(power_nets=len(narrowest), rules_file=rules is not None,
                         narrowest_mm=narrowest,
-                        required_mm={k: round(v, 3) for k, v in required.items()})
+                        required_mm={k: round(v, 3) for k, v in required.items()},
+                        narrowest_on_the_path_mm=on_path)
     return gate.close()
 
 

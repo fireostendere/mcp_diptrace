@@ -12,6 +12,11 @@ Version `2.0.0` collects everything in this section; none of it is part of those
   through a shared pad), SCH-RULES (the project's electrical contract from the rules
   file, `Design rules:` in the handoff) and SCH-CONTACT (wires and pins of different nets
   in contact).
+- PCB-WIDTH follows the current: a net's rule may name the pads the current comes in at
+  and the loads with their amperes (`"from"`, `"to"`). Each load's current is carried
+  along the widest copper path, a tap to a pull-up carries none, and a short narrow run
+  that ends on full-width copper passes when it gets no more than the allowed rise hotter
+  than that copper.
 - `python -m diptrace_mcp.gates <file>`: nine schematic gates (wire form as DipTrace
   keeps it, crossings, 1 mm clearance to foreign nets, text collisions with the measured
   font size, label ownership, power symbols, local wiring, page, native ERC run) and ten

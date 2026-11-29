@@ -67,7 +67,7 @@ about 0.28 mm high per point, so a 9 pt label of 8 characters is about 17 mm wid
 |---|---|---|---|
 | PCB-UNROUTED | The file holds no ratlines, and the component pads of every net with two or more pads are one piece of copper: traces, vias and pads that touch on a shared layer, plus everything of the net inside a pour of that net when the pour is poured. The number of nets joined only through a pour is reported. | copper nearer than 0.001 mm is joined | house |
 | PCB-ANGLES | Every trace segment runs at 0, 45 or 90 degrees. Arcs are counted, not judged. | 0.5 degree; segments under 0.01 mm are coordinate rounding | house |
-| PCB-WIDTH | The narrowest segment of every power net. With a rules file the width for the net's current follows IPC-2221, `I = k * dT^0.44 * A^0.725` with `k = 0.048` on an outer layer and `0.024` inside, `A` in square mil, 1.378 mil per oz. Supply-named nets the rules do not cover, and all of them without a rules file, need the default width. A rule that matches no net is a finding. | from the current; default 0.5 mm for `+*`, `VBUS*`, `VCC*`, `VDD*`, `VIN*`, `VBAT*`, `3V3`-like names | IPC-2221; the default is house |
+| PCB-WIDTH | Every power net's segments against the width for the current they carry. With a rules file that width follows IPC-2221, `I = k * dT^0.44 * A^0.725` with `k = 0.048` on an outer layer and `0.024` inside, `A` in square mil, 1.378 mil per oz. A net given as a number carries that current in every segment. A net given with `from` and `to` carries each load's current along the widest copper path from a source, the shortest of them when several are as wide; a tap that feeds no named load carries none and is not judged. A run of narrower segments passes when it ends on copper of the full width (or a poured pour) and gets no more than the allowed rise hotter than that copper, as a bar cooled only along itself: `dT = rho * I^2 * L^2 / (2 * k * A^2)` with one such end, `/ (8 * k * A^2)` with two, `rho = 2.0e-8 ohm m`, `k = 385 W/(m K)`. Supply-named nets the rules do not cover, and all of them without a rules file, need the default width. A rule that matches no net, a named pad that is not on the net, and a load no copper joins to the source are findings. | from the current; default 0.5 mm for `+*`, `VBUS*`, `VCC*`, `VDD*`, `VIN*`, `VBAT*`, `3V3`-like names | IPC-2221; the default is house |
 | PCB-VIAS | Where a trace changes layer, or two traces of a net on two layers end on the same point, there is a via or a through-hole pad of that net. A two-layer board with traces on both layers has at least one via. | ends within 0.01 mm are one point | house |
 | PCB-POUR | Each outer layer has a pour on a ground net, the pour is poured, and through-hole pads join it by spokes when the board has through-hole ground pads. | `Poured="Y"`, `Spoke` not `Direct` | house; measured: a pour stays `Poured="N"` until DipTrace's "Update All Copper Pours" runs and the file is saved |
 | PCB-STITCH | Ground vias per board area, and the farthest point of the board from a ground via or through-hole ground pad, sampled every 1 mm. | one via per 4 cm2; 25 mm | house |
@@ -112,11 +112,18 @@ them in its numbers; a name that is no part of the schematic fails.
 clockwise; SCH-PADS does not call these mirror images.
 
 `nets` holds the currents for PCB-WIDTH. Net names may be shell patterns; `copper_oz`
-defaults to 1 and `temperature_rise_c` to 10:
+defaults to 1 and `temperature_rise_c` to 10. A number is the current of the whole net.
+An object says where the current comes in and where it goes, pads as `RefDes.pad`; `amps`
+is the most the net carries at once and defaults to the sum of the loads:
 
 ```json
-{"copper_oz": 1, "temperature_rise_c": 10, "nets": {"+5V": 2.0, "VBUS*": 1.5}}
+{"copper_oz": 1, "temperature_rise_c": 10, "nets": {
+  "VBUS*": 1.5,
+  "+5V": {"amps": 3.0, "from": ["Q2.5"], "to": {"U8.3": 1.8, "U11.1": 0.7, "U3.3": 0.7}}}}
 ```
+
+Without `from` and `to` a 0.2 mm tap to a pull-up resistor fails like the trunk would, and
+so does the last half millimetre into a 0.2 mm pad.
 
 ## How the files are read
 

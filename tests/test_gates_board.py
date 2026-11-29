@@ -11,7 +11,7 @@ import pytest
 from gates_synthetic import Pcb, base_board, native_board_run
 
 from diptrace_mcp.gates import GateResult, run_gates
-from diptrace_mcp.gates.board_gates import Layout, ipc2221_width_mm, unrouted
+from diptrace_mcp.gates.board_gates import Layout, ipc2221_width_mm, neck_rise_c, unrouted
 from diptrace_mcp.gates.board_reader import read_board
 
 
@@ -137,6 +137,9 @@ def test_a_rules_file_sets_the_width_by_current(tmp_path: Path) -> None:
     ({"nets": {"+5V": -1}}, "must be a finite number above zero"),
     ('{"nets": {"+5V": NaN}}', "must be a finite number above zero"),
     ({"copper_oz": 1}, "it needs"),
+    ({"nets": {"+5V": {"amps": 2.0, "from": ["J1.1"]}}}, '"to"'),
+    ({"nets": {"+5V": {"from": ["J1.1"], "to": {"R1.1": 0}}}},
+     "must be a finite number above zero"),
     ("not json", "rules file cannot be used"),
     ({"nets": {"+5V": 1.0, "VMOTOR": 3.0}}, "rule matches no net of the board"),
 ])
@@ -144,6 +147,53 @@ def test_a_rules_file_that_cannot_be_trusted_fails_the_width_gate(tmp_path, cont
     path = base_board().write(tmp_path)
     result = gate(path, "PCB-WIDTH", rules=_rules(tmp_path, content))
     assert result.status == "FAIL" and said in messages(result)
+
+
+def _fed_board(neck_mm: float, tap_width: float = 0.2) -> Pcb:
+    """+5V from J1.1 to R1.1 in a 1 mm trace with a 0.2 mm run in it at its end, and a thin
+    tap from J1.1 to R3.1 that carries nothing to speak of."""
+    pcb = base_board()
+    pcb.nets["+5V"] = []
+    pcb.trace("+5V", [(1.73, 5), (1.73, 10, 0, 1.0), (7 - neck_mm, 10, 0, 1.0), (7, 10, 0, 0.2)])
+    pcb.comp("R3", "Chip", (8, 16), {1: "+5V", 2: "GND"})
+    pcb.trace("+5V", [(1.73, 5), (1.73, 16, 0, tap_width), (7, 16, 0, tap_width)])
+    pcb.trace("GND", [(9, 16), (11, 16, 0, 0.25), (11, 18, 0, 0.25)])
+    return pcb
+
+
+FEED = {"nets": {"+5V": {"amps": 2.0, "from": ["J1.1"], "to": {"R1.1": 2.0}}}}
+
+
+def test_the_current_is_followed_from_its_source_to_its_loads(tmp_path: Path) -> None:
+    path = _fed_board(neck_mm=2.0).write(tmp_path)
+    assert "PCB-WIDTH" in failed(path, rules=_rules(tmp_path, {"nets": {"+5V": 2.0}}))  # the tap
+    result = gate(path, "PCB-WIDTH", rules=_rules(tmp_path, FEED))
+    assert result.status == "PASS"  # the thin tap to R3 carries none of the 2 A
+    assert result.numbers["narrowest_on_the_path_mm"] == {"+5V": {"R1.1": 0.2}}
+
+
+def test_a_short_narrow_run_passes_and_a_long_one_fails(tmp_path: Path) -> None:
+    # 2 A in 0.2 mm of 1 oz copper cooled from one end: 10 K at 2.2 mm
+    assert neck_rise_c(2.0, 0.2, 2.2, 1.0, 1) == pytest.approx(10.3, abs=0.2)
+    assert neck_rise_c(2.0, 0.2, 2.2, 1.0, 2) == pytest.approx(10.3 / 4, abs=0.1)
+    rules = _rules(tmp_path, FEED)
+    assert gate(_fed_board(neck_mm=2.0).write(tmp_path), "PCB-WIDTH", rules=rules).status == "PASS"
+    result = gate(_fed_board(neck_mm=4.0).write(tmp_path), "PCB-WIDTH", rules=rules)
+    assert result.status == "FAIL"
+    assert "K hotter than the wider copper at 1 end(s)" in messages(result)
+    assert result.findings[0].measured == 0.2
+    assert result.findings[0].limit == pytest.approx(0.781, abs=0.005)
+
+
+def test_a_load_must_be_a_pad_of_the_net_and_joined_to_the_source(tmp_path: Path) -> None:
+    pcb = _fed_board(neck_mm=2.0)
+    rules = {"nets": {"+5V": {"amps": 2.0, "from": "J1.1", "to": {"R1.1": 1.0, "R9.1": 1.0}}}}
+    assert "rule names no pad of this net" in messages(
+        gate(pcb.write(tmp_path), "PCB-WIDTH", rules=_rules(tmp_path, rules)))
+    pcb.nets["+5V"].pop()  # R3 loses its tap
+    rules["nets"]["+5V"]["to"] = {"R3.1": 0.1}
+    assert "no copper joins this load" in messages(
+        gate(pcb.write(tmp_path), "PCB-WIDTH", rules=_rules(tmp_path, rules)))
 
 
 # ------------------------------------------------------------------------- PCB-VIAS
