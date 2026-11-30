@@ -1,8 +1,6 @@
-"""High-level DUT-controller / generic board build pipeline.
+"""Board build pipeline helpers: component sourcing, nativeization and a board preview.
 
 Each function is self-contained and takes explicit paths + parameters.
-They wrap logic proven in scripts/lcsc_library.py, scripts/nativeize_reva.py,
-scripts/render_board_svg.py and the Rev.A builder.
 """
 
 from __future__ import annotations

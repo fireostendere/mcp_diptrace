@@ -41,7 +41,8 @@ fixed in this change; the recommendations at the end were not applied.
 - The six pinned GitHub source links point at commit `20e4bc1` (2026-07-29); the
   commit exists and every number cited from it still matches `main`.
 - `docs/REVIEW_ENGINE.md`, `scripts/pcb_quality_gate.py` (CP2102 thermal-via
-  exception) and `scripts/build_generic_board.py` (DUT Rev.A scripts) are as described.
+  exception) and the generic board builder (it ran DUT Rev.A scripts; removed
+  with the DUT project on 2026-11-30) are as described.
 
 ## Recommendations not applied
 

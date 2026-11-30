@@ -15,10 +15,10 @@ The durable engineering record has three layers:
 After updating a project's handoff, capture the current result:
 
 ```bash
-PYTHONPATH=src .venv/bin/python scripts/record_quality_gate_memory.py dut-controller-reva \
-  --board dut-controller-reva-pcb.dipxml \
-  --schematic dut-controller-reva.dchxml \
-  --memory ../docs/engineering-memory/dut-controller-reva.md
+PYTHONPATH=src .venv/bin/python scripts/record_quality_gate_memory.py my-board \
+  --board my-board-pcb.dipxml \
+  --schematic my-board.dchxml \
+  --memory docs/engineering-memory/my-board.md
 ```
 
 The command is idempotent for the same handoff/artifact state. A blocked result

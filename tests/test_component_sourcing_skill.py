@@ -25,8 +25,16 @@ def test_rejects_silent_mpn_substitution() -> None:
         )
 
 
-def test_lcsc_symbol_pin_coordinates_are_scaled_once() -> None:
+def test_lcsc_symbol_pin_coordinates_are_scaled_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     build_elixml = runpy.run_path("scripts/lcsc_library.py")["build_elixml"]
+    # The converter reads vendor/<code>.json from the working directory.
+    (tmp_path / "vendor").mkdir()
+    (tmp_path / "vendor/C2980299.json").write_bytes(
+        Path("tests/fixtures/lcsc/C2980299.json").read_bytes()
+    )
+    monkeypatch.chdir(tmp_path)
 
     root = ET.fromstring(
         build_elixml(

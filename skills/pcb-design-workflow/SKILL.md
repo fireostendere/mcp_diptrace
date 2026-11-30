@@ -109,11 +109,8 @@ If only the wheel is installed, call `run_quality_gate(project_dir=...)`: it run
 same packaged checker and returns the same report (`status` is `CONSISTENT` or
 `BLOCKED`).
 
-Inspect the chosen builder before executing it. The current
-`scripts/build_generic_board.py` invokes DUT Rev.A
-scripts and tolerates some stage failures; it is not a safe universal dispatcher for a
-new board. Reuse a fitting maintained builder or guarded MCP operations with explicit
-project targets. Historical recipe numbers are examples, not current design rules:
+Build a board with guarded MCP operations and explicit project targets; the repository
+ships no universal board builder. Historical recipe numbers are examples, not current design rules:
 never shrink verified pads or merge thermal-pad geometry to suppress errors; route
 constrained differential pairs as pairs; permit via-in-pad only with the explicitly
 requested compatible filled/capped process. Native DRC failures remain failures.
