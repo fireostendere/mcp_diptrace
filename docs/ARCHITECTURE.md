@@ -128,13 +128,8 @@ The PCB engine remains layered:
 - Generation D — hard-first candidate selection.
 
 `pcb_quality.py` and `pcb_physics_knowledge.py` add deterministic qualitative review and
-explicit unknown physical facts. `pcb_whole_board.py` composes placement, routing, compact
-outline, copper and silkscreen stages.
-
-The whole-board path now exposes a guarded package-level plan/apply contract bound to exact
-source SHA, candidate SHA and deterministic plan identity. It reuses the transaction,
-backup and rollback boundaries and blocks stale input or hard review failure. DipTrace
-native refill and native DRC remain external authority and require M1 for stronger claims.
+explicit unknown physical facts. DipTrace native refill and native DRC remain external
+authority and require M1 for stronger claims.
 
 ## Reviewer evaluation and source-backed rules
 
@@ -146,20 +141,10 @@ responses are adjudicated against deterministic hard rules and approved ground t
 require source SHA-256, revision, locator, units/limit semantics, conditions and
 applicability. Missing evidence remains explicit rather than being filled from model memory.
 
-## Quantitative estimates
-
-`physics_estimates.py` provides bounded explicit-input trace/via DC resistance,
-voltage-drop, aggregate-loss and first-order thermal calculations. Results retain exact
-inputs, source/method identity, assumptions, limitations and sensitivity. Missing physical
-facts remain `unknown`. M3 controls source applicability and M8 controls physical
-correlation/sign-off.
-
 ## Evidence pipeline
 
 The capture boundary remains trust-neutral. `evidence_report.py` builds deterministic
-per-candidate reports, while `evidence_campaign.py` aggregates exact-hash reports,
-media/frame metrics, exported deltas, explicitly untrusted AI visual findings and
-promotion/rejection requests.
+per-candidate reports.
 
 No evidence code path can grant PASS, provenance trust, fixture trust, native-refill
 authority or independent review. Promotion remains a separate M11 decision.

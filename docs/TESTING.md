@@ -113,18 +113,6 @@ were additionally inspected by the operator in the current DipTrace
 configuration on 2026-08-16. That manual result is scoped to those examples and
 does not replace native refill, DRC or manufacturing validation.
 
-## DSN/SES analysis tests
-
-`specctra_analysis.py` tests cover:
-
-- bounded one-root S-expression inventory;
-- token/scope/depth accounting;
-- route net/wire/via/segment statistics;
-- deterministic route length/width/layer inventory;
-- importability using the existing semantic SES planner without mutation;
-- unknown target nets/layers and malformed/wrong-root refusal.
-
-Additional external-router dialect fixtures should be added only from controlled evidence rather than by guessing unsupported syntax.
 
 ## XML property/regression tests
 

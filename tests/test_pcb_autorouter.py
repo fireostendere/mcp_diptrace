@@ -9,19 +9,7 @@ import diptrace_mcp.routing as routing_module
 from diptrace_mcp.adapters import build_snapshot
 from diptrace_mcp.errors import RoutingError
 from diptrace_mcp.multirouter import synthesize_routes_with_retry
-from diptrace_mcp.pcb_autorouter import (
-    PCBRouterConfig,
-    plan_pcb_routes,
-    resolve_trace_width,
-)
-from diptrace_mcp.pcb_design_intent import (
-    PCBComponentOverride,
-    PCBElectricalConstraints,
-    PCBIntentOverrides,
-    PCBNetOverride,
-)
 from diptrace_mcp.routing import RouteConnectionConfig, synthesize_route_min_vias
-from diptrace_mcp.semantic_compiler import apply_semantic_operations
 from diptrace_mcp.xml_document import DipTraceDocument
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -157,66 +145,5 @@ def test_minimum_via_search_does_not_repeat_resource_failures(
     assert attempts == [0]
 
 
-def test_trace_width_resolver_promotes_exported_default_to_mandatory_minimum() -> None:
-    document = _load()
-    root = ET.fromstring(document.raw_bytes)
-    routing = root.find("./Board/Settings/Routing")
-    prop = root.find("./Board/NetClasses/NetClass/LayProperties/LayProperty")
-    assert routing is not None and prop is not None
-    routing.set("TraceWidth", "0.1")
-    prop.set("Width", "0.1")
-    prop.set("MinWidth", "0.3")
-    snapshot = build_snapshot(DipTraceDocument.from_bytes(Path("width.dip"), ET.tostring(root)))
-    assert snapshot.board is not None
-    net = next(item for item in snapshot.board.nets if item.name == "VCC")
-
-    resolution = resolve_trace_width(snapshot, net, ["Top"])
-
-    assert resolution.effective_width_mm == pytest.approx(0.3)
-    assert resolution.minimum_width_mm == pytest.approx(0.3)
-    assert resolution.promoted_to_minimum is True
 
 
-def test_board_planner_moves_functional_block_only_when_route_score_improves() -> None:
-    document = _block_board()
-    overrides = PCBIntentOverrides(
-        components=[PCBComponentOverride(selector="J1", mechanical_anchor=True)],
-        nets=[
-            PCBNetOverride(
-                selector="CTRL",
-                constraints=PCBElectricalConstraints(
-                    trace_width_mm=0.4,
-                    max_vias=0,
-                ),
-            )
-        ],
-    )
-
-    plan = plan_pcb_routes(
-        document,
-        overrides=overrides,
-        config=PCBRouterConfig(
-            routing_layers=["Top"],
-            max_vias_per_connection=0,
-            max_detour=10.0,
-            component_move_penalty_mm=1.0,
-        ),
-    )
-
-    assert plan.selected_candidate == "block_placement"
-    assert len(plan.changed_component_ids) == 2
-    assert [item.kind for item in plan.operations] == [
-        "move_components",
-        "move_components",
-        "add_trace",
-    ]
-    assert plan.width_resolutions[0].effective_width_mm == pytest.approx(0.4)
-    candidates = {item["name"]: item for item in plan.metrics["candidates"]}
-    assert (
-        candidates["block_placement"]["length_mm"] < candidates["existing_placement"]["length_mm"]
-    )
-
-    applied = apply_semantic_operations(document, plan.operations)
-    routed = build_snapshot(applied.document)
-    assert routed.board is not None
-    assert len(routed.board.traces) == 1

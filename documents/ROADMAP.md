@@ -64,8 +64,6 @@ another implementation project:
   strategy, and atomic affected-net reroute;
 - PCB Generations A-D, candidate-specific physical review, compactness,
   centering, symmetry, GND pour/stitching/thermal checks, and silkscreen planning;
-- the internal whole-board pipeline in
-  [pcb_whole_board.py](../src/diptrace_mcp/pcb_whole_board.py);
 - SHA-bound structured engineering-rule ingestion with provenance;
 - bounded qualitative physics principles and explicit unknowns;
 - XML/connectivity evidence reports, DSN/SES analysis, external solver adapters,

@@ -94,43 +94,21 @@ The PCB layers remain:
 
 `pcb_candidate_ensemble.py` generates bounded in-memory alternatives for Generation-D
 selection. `pcb_physics_knowledge.py` and `pcb_quality.py` add deterministic source-linked
-qualitative review and explicit unknown physical facts. `pcb_whole_board.py` composes
-placement, routing, outline, copper and silkscreen stages.
-
-The whole-board path now has a guarded package-level preview/apply contract bound to source
-SHA, candidate SHA and deterministic plan identity. Apply rechecks stale input, hard review
-findings and post-write identity and uses the existing backup/rollback safety boundary.
-Authoritative DipTrace refill/native DRC remains unresolved until M1 evidence is collected
+qualitative review and explicit unknown physical facts. Authoritative DipTrace refill/native DRC remains unresolved until M1 evidence is collected
 for the exact candidate/claim.
-
-## Quantitative engineering estimates
-
-`physics_estimates.py` provides bounded explicit-input analytical helpers for trace/via DC
-resistance, voltage drop, aggregate loss and first-order thermal estimates. Results record
-exact inputs, method/source identity, assumptions, limitations and sensitivity. Missing
-geometry/material/current/source facts remain `unknown`; typical values are never inserted
-silently.
-
-M3 governs source applicability and M8 governs physical correlation/sign-off. Calculator
-output is not SI/PI/thermal/EMC proof.
 
 ## DSN/SES and XML analysis
 
-`specctra_analysis.py` provides bounded non-mutating DSN/SES structure/importability
-analysis. `xml_analysis.py` provides deterministic semantic fingerprints and structural
+`xml_analysis.py` provides deterministic semantic fingerprints and structural
 deltas including unknown XML. Neither grants compatibility or mutates a project by itself.
 
 ## Evidence automation
 
 `capture_diptrace_evidence.py` remains the trust-neutral source/open-save/re-export capture
 boundary. `evidence_report.py` produces deterministic per-candidate reports and rechecks
-artifact hashes.
-
-`evidence_campaign.py` aggregates multiple candidate reports, exact-hash media/frame
-metrics, exported geometry/manufacturing deltas, explicitly untrusted AI visual findings and
-promotion/rejection requests under a deterministic campaign identity. It cannot grant PASS,
-provenance trust, fixture trust, native refill authority or registry promotion. Those remain
-separate human decisions under M11 and the relevant claim gate.
+artifact hashes. It cannot grant PASS, provenance trust, fixture trust, native refill
+authority or registry promotion. Those remain separate human decisions under M11 and the
+relevant claim gate.
 
 ## Component/Pattern mutation
 

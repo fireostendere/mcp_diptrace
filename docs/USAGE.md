@@ -164,9 +164,6 @@ The internal PCB design engine adds higher-level engineering judgement; bounded 
 - Generation C: routing policy and observed-route engineering checks;
 - Generation D: bounded hard-first whole-board candidate selection;
 - `pcb_candidate_ensemble.py`: multiple bounded Generation-A placements using different engineering weight profiles, candidate-specific physical/quality review and Generation-D selection, with the existing board as an optional baseline;
-- `pcb_whole_board.py`: package-level non-committing composition of placement,
-  routing, compact outline, two-layer GND pours/stitching, silkscreen and final
-  review.
 
 These layers preserve unknown physical facts and do not turn approximate analysis into field-solver/PI/EMC/thermal/manufacturing sign-off. See [PCB_DESIGN_ENGINE.md](PCB_DESIGN_ENGINE.md).
 
@@ -179,8 +176,6 @@ defaults yield to explicit datasheet, DRC, mechanical and manufacturing rules.
 DipTrace still owns authoritative native refill geometry.
 
 ## DSN/SES and XML analysis
-
-`specctra_analysis.py` can inspect bounded DSN/SES structure and route geometry before mutation, including unknown nets/layers and the routes that the current SES import path would import or skip.
 
 `xml_analysis.py` provides deterministic semantic fingerprints and structural deltas. It normalizes attribute order, preserves element-order significance and includes unknown XML in the fingerprint. These are analysis/evidence helpers, not compatibility grants.
 

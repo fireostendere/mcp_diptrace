@@ -169,19 +169,14 @@ The PCB design engine is implemented through four internal bounded generations:
 
 Candidate selection reviews hypothetical layouts in memory for compactness,
 centering, symmetry, return planes, GND stitching/thermals, silkscreen clearance,
-high-di/dt loops and decoupling span. A package-level whole-board pipeline
-composes placement, routing, compact-outline, copper and silkscreen stages and is
-wrapped in a guarded source-SHA/candidate-SHA plan/apply contract with deterministic
-plan identity, stale-input checks, hard-review blocking, backup and rollback.
+high-di/dt loops and decoupling span.
 Optional source-bound engineering-rule packs carry reviewed datasheet/reference
-facts into schematic and PCB ranking. `physics_estimates.py` adds explicit-input
-trace/via resistance, voltage-drop, loss and first-order thermal estimates while
-keeping missing physical facts `unknown`.
+facts into schematic and PCB ranking.
 
 Missing current, edge rate, impedance, stackup authority, current density and
-other physical facts remain explicit unknowns. PCB Generation D and whole-board
-planning still require claim-specific real-DipTrace acceptance before stronger
-native-host/refill claims are made.
+other physical facts remain explicit unknowns. PCB Generation D still requires
+claim-specific real-DipTrace acceptance before stronger native-host/refill claims
+are made.
 
 `query_builtin_library_catalog` browses/searches DipTrace's installed read-only
 catalog. `place_builtin_component` resolves one returned `catalog_id`, exports

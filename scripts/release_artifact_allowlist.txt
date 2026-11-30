@@ -268,7 +268,6 @@ src/diptrace_mcp/diptrace_window.py
 src/diptrace_mcp/domain.py
 src/diptrace_mcp/error_boundary.py
 src/diptrace_mcp/errors.py
-src/diptrace_mcp/evidence_campaign.py
 src/diptrace_mcp/evidence_report.py
 src/diptrace_mcp/evidence_status.py
 src/diptrace_mcp/exports.py
@@ -296,8 +295,6 @@ src/diptrace_mcp/native_xml_export.py
 src/diptrace_mcp/numeric_inputs.py
 src/diptrace_mcp/operations.py
 src/diptrace_mcp/pattern_recommendation.py
-src/diptrace_mcp/pcb_autorouter.py
-src/diptrace_mcp/pcb_build_kit.py
 src/diptrace_mcp/pcb_candidate_ensemble.py
 src/diptrace_mcp/pcb_design_intent.py
 src/diptrace_mcp/pcb_joint_optimizer.py
@@ -307,8 +304,6 @@ src/diptrace_mcp/pcb_physics_knowledge.py
 src/diptrace_mcp/pcb_placement.py
 src/diptrace_mcp/pcb_quality.py
 src/diptrace_mcp/pcb_routing_policy.py
-src/diptrace_mcp/pcb_whole_board.py
-src/diptrace_mcp/physics_estimates.py
 src/diptrace_mcp/pin_mapping.py
 src/diptrace_mcp/pipeline.py
 src/diptrace_mcp/placement.py
@@ -316,7 +311,6 @@ src/diptrace_mcp/plans.py
 src/diptrace_mcp/policy.py
 src/diptrace_mcp/preview.py
 src/diptrace_mcp/previews.py
-src/diptrace_mcp/provenance.py
 src/diptrace_mcp/provenance_registry.py
 src/diptrace_mcp/quality_gate.py
 src/diptrace_mcp/record_ids.py
@@ -341,7 +335,6 @@ src/diptrace_mcp/schematic_readability.py
 src/diptrace_mcp/schematic_rotation.py
 src/diptrace_mcp/schematic_topology.py
 src/diptrace_mcp/schematic_wire_planner.py
-src/diptrace_mcp/schematic_wiring.py
 src/diptrace_mcp/semantic_compiler.py
 src/diptrace_mcp/server.py
 src/diptrace_mcp/server_inputs.py
@@ -374,7 +367,6 @@ src/diptrace_mcp/sessions.py
 src/diptrace_mcp/silkscreen.py
 src/diptrace_mcp/spatial.py
 src/diptrace_mcp/specctra.py
-src/diptrace_mcp/specctra_analysis.py
 src/diptrace_mcp/synchronization.py
 src/diptrace_mcp/synthetic_fixture_pack.py
 src/diptrace_mcp/tool_capabilities.py
@@ -473,7 +465,6 @@ tests/test_documentation_links.py
 tests/test_documentation_state.py
 tests/test_error_boundary.py
 tests/test_event_loop_responsiveness.py
-tests/test_evidence_campaign.py
 tests/test_evidence_mcp.py
 tests/test_evidence_report.py
 tests/test_exports.py
@@ -526,7 +517,6 @@ tests/test_operation_schema.py
 tests/test_pattern_recommendation.py
 tests/test_pattern_validation.py
 tests/test_pcb_autorouter.py
-tests/test_pcb_build_kit.py
 tests/test_pcb_candidate_ensemble.py
 tests/test_pcb_design_engine.py
 tests/test_pcb_design_intent_edge_coverage.py
@@ -537,9 +527,7 @@ tests/test_pcb_physical.py
 tests/test_pcb_quality.py
 tests/test_pcb_quality_gate.py
 tests/test_pcb_routing_policy.py
-tests/test_pcb_whole_board_edge_coverage.py
 tests/test_phase4.py
-tests/test_physics_estimates.py
 tests/test_pin_mapping.py
 tests/test_pipeline.py
 tests/test_pipeline_tool_guards.py
@@ -552,7 +540,6 @@ tests/test_power_multilayer_fixture.py
 tests/test_preview.py
 tests/test_probe_pack.py
 tests/test_prompt_acceptance.py
-tests/test_provenance.py
 tests/test_provenance_registry.py
 tests/test_public_compliance.py
 tests/test_quality_gate_memory.py
@@ -590,7 +577,6 @@ tests/test_schematic_rotation.py
 tests/test_schematic_topology.py
 tests/test_schematic_wire_planner.py
 tests/test_schematic_wire_quality.py
-tests/test_schematic_wiring.py
 tests/test_security_utils_edge_coverage.py
 tests/test_semantic_compiler_edge_coverage.py
 tests/test_semantic_dispatch.py
@@ -613,7 +599,6 @@ tests/test_spatial.py
 tests/test_spec_inventory.py
 tests/test_spec_inventory_integrity.py
 tests/test_specctra.py
-tests/test_specctra_analysis.py
 tests/test_specctra_edge_coverage.py
 tests/test_store_identifiers.py
 tests/test_sync_initial_placement.py

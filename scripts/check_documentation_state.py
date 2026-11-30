@@ -68,24 +68,7 @@ FEATURE_DOCS: dict[str, tuple[str, ...]] = {
         "docs/EDA_INTELLIGENCE.md",
         "docs/PCB_DESIGN_ENGINE.md",
     ),
-    "pcb_whole_board.py": (
-        "docs/EDA_INTELLIGENCE.md",
-        "docs/PCB_DESIGN_ENGINE.md",
-        "docs/ARCHITECTURE.md",
-    ),
-    "physics_estimates.py": (
-        "docs/EDA_INTELLIGENCE.md",
-        "docs/PCB_DESIGN_ENGINE.md",
-        "docs/ARCHITECTURE.md",
-        "docs/ROADMAP.md",
-    ),
-    "evidence_campaign.py": (
-        "docs/EDA_INTELLIGENCE.md",
-        "docs/ARCHITECTURE.md",
-        "docs/ROADMAP.md",
-    ),
     "advanced_review.py": ("docs/EDA_INTELLIGENCE.md",),
-    "specctra_analysis.py": ("docs/EDA_INTELLIGENCE.md",),
     "xml_analysis.py": ("docs/EDA_INTELLIGENCE.md",),
     "evidence_report.py": ("docs/EDA_INTELLIGENCE.md",),
     "cinematic_preflight.py": (
