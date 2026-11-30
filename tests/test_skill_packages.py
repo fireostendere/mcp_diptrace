@@ -279,17 +279,6 @@ def test_opencode_uses_the_canonical_catalog_without_duplicate_skills() -> None:
     assert not list((ROOT / ".opencode" / "skills").rglob("SKILL.md"))
 
 
-def test_lifecycle_handoff_template_matches_the_repository_quality_gate() -> None:
-    from scripts.pcb_quality_gate import check_order, parse_handoff
-
-    template = (
-        SKILLS_ROOT / "pcb-design-workflow" / "references" / "pcb-build-template.md"
-    ).read_text(encoding="utf-8")
-    gates, shas = parse_handoff(template.replace("<64 lowercase hexadecimal characters>", "a" * 64))
-    assert list(gates) == list(range(1, 14))
-    assert all(status == "PENDING" for _, status in gates.values())
-    assert check_order(gates) == []
-    assert shas == {"input schematic": "a" * 64, "current board": "a" * 64}
 
 
 def test_all_skill_relative_markdown_links_exist() -> None:

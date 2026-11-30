@@ -99,10 +99,6 @@ def test_delete_net_labels_removes_only_the_annotation(tmp_path: Path) -> None:
     assert "VCC" in str(nets)
 
 
-def test_quality_gate_tool_reports_a_missing_handoff(tmp_path: Path) -> None:
-    result = _Client(tmp_path).call("run_quality_gate", project_dir=".")
-    assert result["status"] == "BLOCKED"
-    assert "no PCB_BUILD.md" in result["blocked"][0]
 
 
 def test_native_check_obeys_policy_and_document_kind(tmp_path: Path) -> None:

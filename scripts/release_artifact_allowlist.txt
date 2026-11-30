@@ -191,10 +191,8 @@ scripts/lcsc_library.py
 scripts/make_probe_pack.py
 scripts/mcp_smoke.py
 scripts/measure_mcp_surface.py
-scripts/pcb_quality_gate.py
 scripts/prepare_manual_acceptance.py
 scripts/probe_windows_wsl_lock_interop.py
-scripts/record_quality_gate_memory.py
 scripts/release_artifact_allowlist.txt
 scripts/report_format_coverage.py
 scripts/run_clean_room_audit.py
@@ -312,7 +310,6 @@ src/diptrace_mcp/policy.py
 src/diptrace_mcp/preview.py
 src/diptrace_mcp/previews.py
 src/diptrace_mcp/provenance_registry.py
-src/diptrace_mcp/quality_gate.py
 src/diptrace_mcp/record_ids.py
 src/diptrace_mcp/record_store.py
 src/diptrace_mcp/reference_rules.py
@@ -525,7 +522,6 @@ tests/test_pcb_joint_optimizer.py
 tests/test_pcb_native_acceptance.py
 tests/test_pcb_physical.py
 tests/test_pcb_quality.py
-tests/test_pcb_quality_gate.py
 tests/test_pcb_routing_policy.py
 tests/test_phase4.py
 tests/test_pin_mapping.py
@@ -542,7 +538,6 @@ tests/test_probe_pack.py
 tests/test_prompt_acceptance.py
 tests/test_provenance_registry.py
 tests/test_public_compliance.py
-tests/test_quality_gate_memory.py
 tests/test_record_ids_edge_coverage.py
 tests/test_record_store_base.py
 tests/test_reference_rules.py

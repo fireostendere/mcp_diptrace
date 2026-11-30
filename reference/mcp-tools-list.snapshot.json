@@ -1,8 +1,8 @@
 {
-  "canonical_descriptor_bytes": 112847,
-  "canonical_descriptor_sha256": "f08399429fa88497040ded0160ac3545ba11862531a061298b34cac66b19b7d1",
+  "canonical_descriptor_bytes": 111902,
+  "canonical_descriptor_sha256": "3e0da4ff6d407738ea7facf8a2f928955234d6dc863320be23c2f65d55810940",
   "format_version": 1,
-  "tool_count": 151,
+  "tool_count": 150,
   "tools": [
     {
       "annotations": {
@@ -5469,56 +5469,6 @@
         "type": "object"
       },
       "name": "run_openems_stripline_analysis",
-      "outputSchema": {
-        "additionalProperties": true,
-        "type": "object"
-      }
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Check a project's PCB_BUILD.md handoff: gate-table order, recorded SHAs against the files, and the stage's design gates (schematic: SCH-*, board: PCB-*; makePCB docs/QUALITY_GATES.md). status BLOCKED lists why: a gate that FAILs or was NOT_RUN blocks, so native ERC/DRC needs the handoff's 'Native evidence:' folder. centerline_x/centerline_y are accepted and ignored.",
-      "inputSchema": {
-        "properties": {
-          "board": {
-            "type": "string"
-          },
-          "centerline_x": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "centerline_y": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "project_dir": {
-            "description": "Project directory holding PCB_BUILD.md.",
-            "type": "string"
-          },
-          "schematic": {
-            "type": "string"
-          },
-          "stage": {
-            "enum": [
-              "board",
-              "schematic"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "project_dir"
-        ],
-        "type": "object"
-      },
-      "name": "run_quality_gate",
       "outputSchema": {
         "additionalProperties": true,
         "type": "object"

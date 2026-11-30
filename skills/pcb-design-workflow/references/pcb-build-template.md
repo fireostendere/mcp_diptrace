@@ -5,8 +5,7 @@ brackets with actual values; use `none` where no evidence or commit exists yet.
 The `Gate stage`, `Input schematic`, `Current board`, `Native evidence` and `Design rules`
 lines (paths relative to the project), the hash labels and the numbered table rows are
 parsed by
-`scripts/pcb_quality_gate.py`
-in a source checkout. The wheel does not ship that project-specific script.
+makePCB's `makepcb-handoff`, a separate tool.
 
 ---
 

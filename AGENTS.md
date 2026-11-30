@@ -175,11 +175,11 @@ footprints, after placement/routing, and after native acceptance/media. If Git
 write access is unavailable, record the exact intended files and commit command
 instead of claiming that a checkpoint exists.
 
-Verify the handoff mechanically before resuming or handing off:
-`PYTHONPATH=src .venv/bin/python scripts/pcb_quality_gate.py <project-dir>`
-checks gate-table ordering, recorded SHAs against the files on disk, and the
-stage's design gates ([makePCB docs/QUALITY_GATES.md](https://github.com/fireostendere/makePCB/blob/main/docs/QUALITY_GATES.md)); non-zero
-exit means BLOCKED. A gate that FAILs blocks, and so does one that was NOT_RUN.
+Verify the handoff mechanically before resuming or handing off with
+[makePCB](https://github.com/fireostendere/makePCB), a separate tool that reads the exported files: `makepcb-handoff
+<project-dir>` checks gate-table ordering, recorded SHAs against the files on
+disk, and the stage's design gates ([QUALITY_GATES.md](https://github.com/fireostendere/makePCB/blob/main/docs/QUALITY_GATES.md));
+non-zero exit means BLOCKED. This server does not call it and does not depend on it. A gate that FAILs blocks, and so does one that was NOT_RUN.
 Gates come in two classes. What can stop the circuit or the board from working
 (netlist, pin types, footprints, the project's electrical contract, conductors
 in contact, what DipTrace does with the file, copper) is a FAIL and must be

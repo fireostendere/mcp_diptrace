@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import json
 import math
 import os
 import shutil
-import sys
 import xml.etree.ElementTree as ET
 from datetime import timedelta
 from pathlib import Path
@@ -22,7 +20,6 @@ from diptrace_mcp.errors import DocumentError
 from diptrace_mcp.review import run_checks
 from diptrace_mcp.server import create_server
 from diptrace_mcp.xml_document import DipTraceDocument
-from scripts.pcb_quality_gate import main as quality_gate_main
 
 
 def run_schematic_review(path: Path) -> dict:
@@ -388,32 +385,6 @@ def test_public_mcp_contract_defaults_to_all_sheets_and_preserves_scope(tmp_path
     assert path.read_bytes() == source
 
 
-def test_quality_gate_reports_a_crossing_on_an_inactive_sheet(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture,
-):
-    root = _root()
-    _wire(root, 0, [(-10, 0), (10, 0)], sheet=2)
-    _wire(root, 1, [(0, -5), (0, 5)], sheet=2)
-    path = tmp_path / 'candidate.dchxml'
-    path.write_bytes(ET.tostring(root))
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    (tmp_path / 'PCB_BUILD.md').write_text(
-        f'Gate stage: schematic\nInput schematic: candidate.dchxml\n'
-        f'Input schematic SHA-256: `{digest}`\nCurrent board: none\n'
-        '| 1. Electrical checks | PARTIAL | candidate |\n', encoding='utf-8',
-    )
-    monkeypatch.setattr(sys, 'argv', ['pcb_quality_gate.py', str(tmp_path), '--json'])
-    assert quality_gate_main() == 1
-    report = json.loads(capsys.readouterr().out)
-    assert report['status'] == 'BLOCKED'
-    crossing = next(g for g in report['design_gates'] if g['id'] == 'SCH-CROSSING')
-    # A crossing is a remark on the drawing; what blocks here are the gates that did not run.
-    assert crossing['status'] == 'REMARK' and crossing['numbers']['sheets_checked'] == 3
-    assert crossing['numbers']['findings_per_sheet'] == {'0': 0, '1': 0, '2': 1}
-    assert crossing['findings'][0]['where'] == 'sheet 2'
-    assert any(item.startswith('SCH-CROSSING REMARK: 1 finding(s)') for item in report['remarks'])
-    assert any(item.startswith('SCH-NATIVE NOT_RUN') for item in report['blocked'])
-    assert path.read_bytes() == ET.tostring(root)
 
 
 def test_opt_in_five_sheet_local_reproduction_preserves_private_source(tmp_path: Path):

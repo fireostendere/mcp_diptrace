@@ -27,7 +27,6 @@ _READ_CAPABILITIES: dict[str, CapabilityRule] = {
     "document_catalog": CapabilityRule(),
     "export_catalog": CapabilityRule(),
     "roundtrip_evidence_validation": CapabilityRule(),
-    "quality_gate": CapabilityRule(),
     "document_info": CapabilityRule(),
     "board_model": CapabilityRule("board"),
     "schematic_model": CapabilityRule("schematic"),

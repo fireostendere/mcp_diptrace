@@ -27,8 +27,6 @@ dependencies = [
   "mcp>=1.30.0,<1.31",
   "pydantic>=2.11,<3",
   "typing-extensions>=4.12,<5",
-  # The design gates live in makePCB; pinned to a reviewed commit until it is on PyPI.
-  "makepcb @ git+https://github.com/fireostendere/makePCB@4b3be0a92ad1ec18767f8cf863e08a4dadb7df3c",
 ]
 
 [project.urls]
@@ -64,10 +62,6 @@ diptrace-mcp = "diptrace_mcp.server:main"
 diptrace-mcp-bridge = "diptrace_mcp.bridge:main"
 diptrace-mcp-configure = "diptrace_mcp.windows_configurator:main"
 
-[tool.hatch.metadata]
-# makepcb is a git dependency until it is published.
-allow-direct-references = true
-
 [tool.hatch.build.targets.wheel]
 packages = ["src/diptrace_mcp"]
 
@@ -100,7 +94,7 @@ select = ["E", "F", "I", "UP", "B", "SIM"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["diptrace_mcp"]
-known-third-party = ["makepcb", "mcp", "pydantic", "pywinauto", "pytest"]
+known-third-party = ["mcp", "pydantic", "pywinauto", "pytest"]
 
 [tool.mypy]
 python_version = "3.11"

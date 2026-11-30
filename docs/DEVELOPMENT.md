@@ -2,7 +2,7 @@
 
 ## Current baseline
 
-The current source/package version is `2.0.0` (release candidate; Python 3.11+). The public MCP contract currently registers 151 tools. `DipTraceService` is the stable public Facade; typed domain implementations live under `src/diptrace_mcp/services/`.
+The current source/package version is `2.0.0` (release candidate; Python 3.11+). The public MCP contract currently registers 150 tools. `DipTraceService` is the stable public Facade; typed domain implementations live under `src/diptrace_mcp/services/`.
 
 `v0.4.0` is published as an unsigned GitHub development prerelease and as
 `diptrace-mcp==0.4.0` on PyPI. `main` holds the `2.0.0` candidate after that
@@ -122,7 +122,7 @@ python scripts/generate_mcp_tools_snapshot.py --check
 
 Current expected values:
 
-- 151 MCP tools.
+- 150 MCP tools.
 
 The MCP discovery budget and exact snapshot are CI-gated. Internal schematic/PCB/cinematic work should not expand the public surface without an explicit API decision.
 

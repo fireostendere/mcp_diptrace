@@ -10,7 +10,7 @@ DipTrace MCP is split into four concerns:
    bypassing safety boundaries;
 4. optional Windows presentation automation for visible replay or isolated hidden capture.
 
-The public MCP surface currently registers **151 tools**. Roadmap A1-A8 additions are
+The public MCP surface currently registers **150 tools**. Roadmap A1-A8 additions are
 package-level unless explicitly productized; they do not silently expand that public
 surface.
 
@@ -59,7 +59,7 @@ UI replay and MP4/GIF capture. It is not a second semantic write authority.
 transport; `tools/` registers every tool, resource and prompt, one module per domain;
 `server_inputs.py` and `error_boundary.py` own the stable error envelope and the
 server-owned worker-thread offload. `server.py` is the stable import seam. The frozen
-`reference/mcp-tools-list.snapshot.json` plus CI guard the 151-tool contract.
+`reference/mcp-tools-list.snapshot.json` plus CI guard the 150-tool contract.
 
 `tool_capabilities.py` maps each public tool to qualified keys in
 `capability_model.py`; registration can supply `capability_keys`, and product-server
@@ -196,7 +196,7 @@ client evidence. Historical checkpoint wording remains historical.
 
 ## Cross-platform GUI host backends
 
-The semantic MCP/service layer remains platform-neutral and keeps the frozen 151-tool
+The semantic MCP/service layer remains platform-neutral and keeps the frozen 150-tool
 contract. Host GUI actions reuse one packaged Win32 automation core through three
 bounded deployment backends:
 

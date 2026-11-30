@@ -69,7 +69,7 @@ Open after the second pass:
   5.3.5.1 profiles, a repeatable `--startup-dialog-sha256`, the `TFMyMessage` and
   `DipTrace News` handling, and `erc_status` of `not_run`, `no_errors_found` or
   `review_required`.
-- `scripts/pcb_quality_gate.py` matches the handoff template: `--stage`, the
+- `pcb_quality_gate.py` matches the handoff template: `--stage`, the
   `Gate stage`/`Input schematic`/`Current board` lines, the status vocabulary and
   the CP2102 thermal-via exception.
 - The frozen helper still dispatches only `pcb-acceptance` and `cinematic`;

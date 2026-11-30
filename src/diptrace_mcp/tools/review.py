@@ -1,4 +1,4 @@
-"""Offline review profiles, findings, silkscreen plans and the quality gate."""
+"""Offline review profiles, findings and silkscreen plans."""
 from __future__ import annotations
 
 from typing import Annotated, Any, Literal
@@ -115,33 +115,3 @@ def register(mcp: DipTraceFastMCP, service: DipTraceService) -> None:
     def get_finding(finding_id: str) -> dict[str, Any]:
         """Read one structured finding by deterministic id."""
         return service.get_finding(finding_id)
-
-    @mcp.tool(
-        description=(
-            "Check a project's PCB_BUILD.md handoff: gate-table order, recorded SHAs "
-            "against the files, and the stage's design gates (schematic: SCH-*, board: "
-            "PCB-*; makePCB docs/QUALITY_GATES.md). status BLOCKED lists why: a gate that FAILs "
-            "or was NOT_RUN blocks, so native ERC/DRC needs the handoff's 'Native "
-            "evidence:' folder. centerline_x/centerline_y are accepted and ignored."
-        )
-    )
-    def run_quality_gate(
-        project_dir: Annotated[
-            str, Field(description="Project directory holding PCB_BUILD.md.")
-        ],
-        stage: Literal["board", "schematic"] | None = None,
-        board: str | None = None,
-        schematic: str | None = None,
-        centerline_x: list[str] | None = None,
-        centerline_y: list[str] | None = None,
-    ) -> dict[str, Any]:
-        """See the tool description."""
-        from diptrace_mcp.quality_gate import gate_report
-
-        resolve = service.settings.resolve_allowed_path
-        return gate_report(
-            resolve(project_dir),
-            stage=stage,
-            board=resolve(board) if board else None,
-            schematic=resolve(schematic) if schematic else None,
-        )

@@ -89,11 +89,11 @@ placement/routing, and native acceptance/media. Preserve unrelated changes. When
 writes are unavailable, record exact intended files and commit commands without
 claiming a commit exists.
 
-From the source repository root (this project-specific checker is not shipped in the
-wheel):
+Check the handoff with [makePCB](https://github.com/fireostendere/makePCB), a separate tool that reads the exported files
+(this server neither ships nor calls it):
 
 ```bash
-PYTHONPATH=src .venv/bin/python scripts/pcb_quality_gate.py <project-dir>
+makepcb-handoff <project-dir>
 ```
 
 If several revisions coexist, supply explicit absolute `--board` and `--schematic`
@@ -110,9 +110,8 @@ line and the project's rules file on a `Design rules:` line (the electrical cont
 SCH-RULES, the net currents for PCB-WIDTH); `--offline` lets NOT_RUN gates through and
 is not an acceptance.
 The gates do not check via-in-pad, so independently enforce the no-via-in-pad rule.
-If only the wheel is installed, call `run_quality_gate(project_dir=...)`: it runs the
-same packaged checker and returns the same report (`status` is `CONSISTENT` or
-`BLOCKED`).
+`makepcb-handoff <project-dir> --json` prints the same report as JSON (`status` is
+`CONSISTENT` or `BLOCKED`).
 
 Build a board with guarded MCP operations and explicit project targets; the repository
 ships no universal board builder. Historical recipe numbers are examples, not current design rules:
