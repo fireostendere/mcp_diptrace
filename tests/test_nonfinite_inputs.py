@@ -158,9 +158,12 @@ def test_review_rules_cannot_use_nonfinite_clearance_to_bypass_comparisons(
     )
     snapshot = build_snapshot(document)
 
-    # The clearance gate is makePCB's PCB-CLEARANCE; a rule that is no finite number stops it.
-    with pytest.raises(DocumentError, match="not a finite number"):
-        run_checks(snapshot, document=document, categories={"clearance"})
+    with pytest.raises(DocumentError) as caught:
+        run_checks(snapshot, categories={"clearance"})
+
+    assert caught.value.details["element"] == "LayClearance"
+    assert caught.value.details["attribute"] == "TraceToTrace"
+    assert isinstance(caught.value.details["byte_offset"], int)
 
 
 @pytest.mark.parametrize("value", NONFINITE_TEXT)

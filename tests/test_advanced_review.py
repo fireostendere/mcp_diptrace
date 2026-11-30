@@ -145,7 +145,7 @@ def test_advanced_review_checks_diff_pair_and_manufacturing_rules() -> None:
     document = DipTraceDocument.load(FIXTURES / "diff_pair_pcb.xml", 10_000_000)
     findings, metrics, skipped, count = run_checks(build_snapshot(document))
 
-    assert count == 12  # registered checks; the makePCB gates run only given the document
+    assert count == 16
     assert metrics["pcb.differential_pair_rules"]["pairs_checked"] == 1
     assert metrics["pcb.stackup_completeness"]["completeness"] == "complete"
     assert not any(item.check_id.startswith("diff_pair.") for item in findings)

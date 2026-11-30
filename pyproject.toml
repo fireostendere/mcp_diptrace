@@ -28,7 +28,7 @@ dependencies = [
   "pydantic>=2.11,<3",
   "typing-extensions>=4.12,<5",
   # The design gates live in makePCB; pinned to a reviewed commit until it is on PyPI.
-  "makepcb @ git+https://github.com/fireostendere/makePCB@ca4a10e3c8a9f522a43c11848027e758e2e907cf",
+  "makepcb @ git+https://github.com/fireostendere/makePCB@4b3be0a92ad1ec18767f8cf863e08a4dadb7df3c",
 ]
 
 [project.urls]

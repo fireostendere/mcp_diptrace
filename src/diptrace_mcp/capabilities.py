@@ -172,7 +172,6 @@ def capability_report(
     """Render capability state from an existing snapshot or server-only context."""
 
     from .clearance import clearance_rule_status
-    from .makepcb_checks import MAKEPCB_CHECK_IDS
     from .review import registry
 
     capability_tables = render_capability_tables(snapshot)
@@ -255,7 +254,7 @@ def capability_report(
             "preserve_unknown_xml": True,
         },
         reasons_unavailable=_reasons_unavailable(snapshot, capability_tables),
-        registered_checks=sorted([*registry.ids(), *MAKEPCB_CHECK_IDS]),
+        registered_checks=registry.ids(),
         workflow_prompts=[
             {"name": name, "status": "available"}
             for name in sorted(set(workflow_prompt_names))

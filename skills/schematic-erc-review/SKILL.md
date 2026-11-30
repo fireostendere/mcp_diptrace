@@ -39,12 +39,13 @@ visible local support wiring and justified exact named native ports, not blanket
    explicit no-connect state, RefDes, pin numbers, and net names.
 3. Run `run_review` with profiles `erc_basic`, `schematic_review`, `connectivity`, and
     `bom_basic` only when advertised.
-   For readability, use the advertised `schematic_readability` profile: makePCB's gates on
-   how the drawing reads (`makepcb.SCH-*` warnings). Omit `sheets` to check all sheets.
-   Only an explicit user restriction permits its bounded zero-based `sheets` selector,
-   and a scoped result is not whole-schematic acceptance. Errors (`makepcb.SCH-NET`,
-   `SCH-DRIVE`, `SCH-PADS`, `SCH-WIRE-FORM`, `SCH-CONTACT`) can stop the circuit and are
-   fixed first; warnings are fixed when cheap and never looped on.
+   For readability, use the advertised `schematic_readability` profile; omit `sheets`
+   to check all sheets. Only an explicit user restriction permits its bounded
+   zero-based `sheets` selector. The full `schematic_review` stays design-wide.
+   Inspect `metrics["schematic.readability"]`: selected/excluded indices, per-sheet
+   counts, `all_sheets_checked`, `geometry_complete`, missing geometry and
+   `automatic_markings`. A scoped
+   result or incomplete geometry is not whole-schematic acceptance.
 4. For native opening/roundtrip evidence, use the headless schematic workflow on a protected
    copy through [evidence capture](../diptrace-evidence-capture/SKILL.md). The base roundtrip
    does not run native ERC; the bounded schematic helper's `--erc` captures the native ERC
@@ -63,6 +64,7 @@ A skipped check blocks the schematic-stage gate. Resolve its cause; do not waive
 | Skip reason | Cause | Resolution |
 |---|---|---|
 | `electrical_pin_types_unavailable`, `electrical_pin_types_incomplete` | Library pins without `ElectricType`; the metrics count them as `unknown_pins`. Connectors are a common case | Set the pin types in the component source, then re-place or re-import the part |
+| `schematic_readability_geometry_incomplete` | Exported geometry the review cannot read. Each sheet lists it under `missing_geometry`: unsupported symbol primitives such as arcs, missing pin stubs, ambiguous embedded symbols, wires without points | Fix the named objects, or report the unsupported primitive. A clean result is never inferred |
 
 A visible marking on automatic alignment is not a skip. The native editor places it and
 nothing is exported, so each sheet counts it as `automatic_markings` and the native page-fit
@@ -81,7 +83,7 @@ inspection covers it.
 The implemented review profiles live in
 [`review.py`](https://github.com/fireostendere/mcp_diptrace/blob/d27f33e9013c6d87cf9c5478bf91f42a1ad9afa9/src/diptrace_mcp/review.py),
 [`advanced_review.py`](https://github.com/fireostendere/mcp_diptrace/blob/d27f33e9013c6d87cf9c5478bf91f42a1ad9afa9/src/diptrace_mcp/advanced_review.py),
-the makePCB gates ([`QUALITY_GATES.md`](https://github.com/fireostendere/makePCB/blob/main/docs/QUALITY_GATES.md)),
+[`schematic_readability.py`](https://github.com/fireostendere/mcp_diptrace/blob/d27f33e9013c6d87cf9c5478bf91f42a1ad9afa9/src/diptrace_mcp/schematic_readability.py),
 and are summarized in
 [`REVIEW_ENGINE.md`](https://github.com/fireostendere/mcp_diptrace/blob/d27f33e9013c6d87cf9c5478bf91f42a1ad9afa9/docs/REVIEW_ENGINE.md).
 Do not claim checks outside that

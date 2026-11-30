@@ -53,9 +53,8 @@ def register(mcp: DipTraceFastMCP, service: DipTraceService) -> None:
             Field(
                 description=(
                     "board_review / schematic_review: every registered PCB / schematic "
-                    "check and makePCB gate. schematic_readability: makePCB's gates on how the "
-                    "drawing reads, all sheets or explicitly selected sheets; not native ERC. "
-                    "drc_basic: PCB placement, connectivity, "
+                    "check. schematic_readability: all-sheet visual geometry, or explicitly "
+                    "selected sheets; not native ERC. drc_basic: PCB placement, connectivity, "
                     "clearance. erc_basic: "
                     "schematic connectivity and metadata. connectivity. component_clearance: "
                     "overlap and board containment. silkscreen. manufacturing_geometry: "
