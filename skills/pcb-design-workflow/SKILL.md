@@ -99,12 +99,17 @@ PYTHONPATH=src .venv/bin/python scripts/pcb_quality_gate.py <project-dir>
 If several revisions coexist, supply explicit absolute `--board` and `--schematic`
 paths, or record them in the handoff's `Input schematic:`/`Current board:` lines. While
 the schematic is the endpoint, set `Gate stage: schematic` (or pass `--stage schematic`):
-no board is required and the full offline schematic review replaces board QC. Never
+no board is required and the SCH-* design gates run instead of the PCB-* gates. Never
 gate a new revision against a protected historical board. Physical qualification (compliance,
 ESD, thermal, measured current) belongs to bring-up and never blocks a design gate.
-Non-zero is BLOCKED. Exit zero checks hash/order consistency and headless QC;
-pending manual gates still need evidence. The checker contains a thermal-via exception
-for a historical board, so independently enforce the current no-via-in-pad rule.
+Non-zero is BLOCKED. Exit zero checks hash/order consistency and the stage's design
+gates (makePCB `docs/QUALITY_GATES.md`). Gates on what can stop the circuit or the board FAIL
+and must be fixed; gates on how the drawing reads only REMARK: do not loop on them. A
+gate that was not run blocks: name the folder of the native run on a `Native evidence:`
+line and the project's rules file on a `Design rules:` line (the electrical contract for
+SCH-RULES, the net currents for PCB-WIDTH); `--offline` lets NOT_RUN gates through and
+is not an acceptance.
+The gates do not check via-in-pad, so independently enforce the no-via-in-pad rule.
 If only the wheel is installed, call `run_quality_gate(project_dir=...)`: it runs the
 same packaged checker and returns the same report (`status` is `CONSISTENT` or
 `BLOCKED`).

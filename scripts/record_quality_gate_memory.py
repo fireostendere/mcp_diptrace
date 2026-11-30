@@ -26,20 +26,18 @@ def render_event(report: dict[str, Any]) -> str:
     board = artifacts.get("board", {})
     schematic = artifacts.get("schematic", {})
     recorded_shas = report.get("recorded_shas", {})
-    quality = report.get("quality") or {}
+    design = report.get("design_gates") or []
     blocked = report.get("blocked") or ["none"]
     pending = report.get("pending") or ["none"]
     marker = f"<!-- quality-gate-event: {event_id(report)} -->"
-    qc_line = (
-        f"- Headless QC: hard errors={quality.get('hard_error_count', 'unknown')}, "
-        f"warnings={quality.get('warning_count', 'unknown')}, "
-        f"unrouted={quality.get('unrouted_connection_count', 'unknown')}, "
-        f"score={quality.get('score', 'unknown')}"
+    qc_line = "- Design gates: " + (
+        ", ".join(f"{gate['id']}={gate['status']}" for gate in design) or "none run"
     )
-    findings = quality.get("findings") or []
     finding_lines = "\n".join(
-        f"- `{item['severity']}` `{item['code']}`: {item['message']}"
-        for item in findings
+        f"- `{gate['id']}`: {len(gate['findings'])} finding(s), first: "
+        f"{gate['findings'][0]['message']}"
+        for gate in design
+        if gate["findings"]
     ) or "- none"
     blocked_lines = "\n".join(f"- {item}" for item in blocked)
     pending_lines = "\n".join(f"- {item}" for item in pending)
@@ -65,7 +63,7 @@ def render_event(report: dict[str, Any]) -> str:
 
 {pending_lines}
 
-### QC findings
+### Failing design gates
 
 {finding_lines}
 

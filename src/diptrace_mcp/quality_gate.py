@@ -3,16 +3,22 @@
 Verifies what the prose handoff only claims:
   1. Gate table is parseable and monotonic (no PASS above a non-PASS gate).
   2. Recorded SHAs match the actual schematic/board files on disk.
-  3. --stage board (default): the final board passes the offline headless QC
-     (review_pcb_quality, hard_error_count == 0) — the same gate the build
-     scripts assert), plus every registered offline board review check. Review
-     errors block; unavailable checks are disclosed as pending, not native proof.
-     --stage schematic: no board is required; the schematic passes the full
-     offline schematic review (every registered check, zero errors, nothing
-     skipped). Warnings are reported, not fatal.
+  3. The file of the stage passes its design gates (makePCB, the ``makepcb`` package):
+     --stage board (default): the PCB-* gates on the current board;
+     --stage schematic: no board is required, the SCH-* gates on the schematic.
+     A gate that FAILs blocks, and so does one that was NOT_RUN, such as the
+     native ERC/DRC gate without the folder of a native run or SCH-RULES without
+     the project's contract. ``--offline`` lets NOT_RUN gates through and says so;
+     that result is not an acceptance. A gate on how the drawing reads ends in
+     REMARK: listed, never a reason to block.
 
-Exit code: 0 = consistent (pending manual gates are reported, not fatal),
-1 = BLOCKED (violations listed). Manual gates (native DRC, media) stay manual.
+The handoff names the stage and its inputs on plain lines (CLI flags override them):
+``Gate stage:``, ``Input schematic:``, ``Current board:``, ``Native evidence:`` (folder
+of the native acceptance run) and ``Design rules:`` (JSON of the project:
+contract for SCH-RULES, currents for PCB-WIDTH).
+
+Exit code: 0 = consistent (pending handoff gates are reported, not fatal),
+1 = BLOCKED (reasons listed). makePCB's docs/QUALITY_GATES.md describes every design gate.
 """
 
 from __future__ import annotations
@@ -26,12 +32,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from .adapters import build_snapshot
-from .pcb_quality import PCBQualityConfig, PCBQualityReview, review_pcb_quality
-from .review import run_checks
-from .xml_document import DipTraceDocument
+from makepcb import GateResult, run_gates
 
-MAX_XML_BYTES = 128 * 1024 * 1024
 OK_STATUSES = {"PASS"}
 OPEN_STATUSES = {"PENDING", "TODO", "MANUAL", "PARTIAL"}
 # The status cell is taken whole: "PASS*" or "FAIL (10 chains)" must block, not vanish.
@@ -39,7 +41,8 @@ GATE_ROW = re.compile(r"^\|\s*(\d+)\.\s*(.+?)\s*\|\s*(?:\*\*)?([^|]*?)(?:\*\*)?\
 SHA_LINE = re.compile(r"^(.*?) SHA-256:\s*`([0-9a-f]{64})`", re.MULTILINE)
 # Plain "Label: value" lines naming what this handoff gates; CLI flags override them.
 FIELD_LINE = re.compile(
-    r"^(Gate stage|Input schematic|Current board):[ \t]*`?([^`\n]*?)`?[ \t]*$",
+    r"^(Gate stage|Input schematic|Current board|Native evidence|Design rules):"
+    r"[ \t]*`?([^`\n]*?)`?[ \t]*$",
     re.MULTILINE | re.IGNORECASE,
 )
 STAGES = ("board", "schematic")
@@ -98,103 +101,21 @@ def sha256_of(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def run_board_qc(
-    board: Path, centerline_x: list[str], centerline_y: list[str]
-) -> PCBQualityReview:
-    document = DipTraceDocument.load(board, MAX_XML_BYTES)
-    snapshot = build_snapshot(document)
-    return review_pcb_quality(
-        snapshot,
-        # Mirror the build() QC config: the CP2102 thermal via cluster under
-        # exposed pad 29 is a deliberate same-net stitch (see PCB_BUILD.md).
-        config=PCBQualityConfig(
-            via_pad_clearance_mm=0.13,
-            allow_thermal_via_in_pad=True,
-            verify_copper_connectivity=True,
-            centerline_groups={"x": centerline_x, "y": centerline_y},
-        ),
-    )
-
-
-def _run_offline_review(path: Path) -> dict[str, Any]:
-    snapshot = build_snapshot(DipTraceDocument.load(path, MAX_XML_BYTES))
-    findings, metrics, skipped, check_count = run_checks(snapshot, categories=None)
-    counts: dict[str, dict[str, int]] = {"error": {}, "warning": {}}
-    for item in findings:
-        bucket = counts.setdefault(item.severity, {})
-        bucket[item.check_id] = bucket.get(item.check_id, 0) + 1
-    return {
-        "check_count": check_count,
-        "errors": counts["error"],
-        "warnings": counts["warning"],
-        "skipped": skipped,
-        "readability": metrics.get("schematic.readability"),
-        "findings": [item.model_dump(mode="json") for item in findings],
-    }
-
-
-def run_schematic_review(schematic: Path) -> dict[str, Any]:
-    return _run_offline_review(schematic)
-
-
-def _report(
-    *,
-    stage: str,
-    project: Path,
-    handoff: Path,
-    gates: dict[int, tuple[str, str]],
-    shas: dict[str, str],
-    board: Path | None,
-    schematic: Path | None,
-    quality: PCBQualityReview | None,
-    schematic_review: dict[str, Any] | None,
-    board_review: dict[str, Any] | None,
-    blocked: list[str],
-    pending: list[str],
-) -> dict[str, Any]:
-    artifacts: dict[str, Any] = {}
-    for role, path in (("board", board), ("schematic", schematic)):
-        if path is None:
-            continue
-        artifacts[role] = {"path": str(path), "sha256": sha256_of(path)}
-    quality_payload: dict[str, Any] | None = None
-    if quality is not None:
-        quality_payload = {
-            "hard_error_count": quality.hard_error_count,
-            "warning_count": quality.warning_count,
-            "score": quality.score,
-            "unrouted_connection_count": quality.unrouted_connection_count,
-            "stitching_coverage_ratio": quality.stitching_coverage_ratio,
-            "ground_stitching_via_count": quality.ground_stitching_via_count,
-            "findings": [
-                {
-                    "code": item.code,
-                    "category": item.category,
-                    "severity": item.severity,
-                    "message": item.message,
-                }
-                for item in quality.findings
-            ],
-        }
-    return {
-        "schema": "diptrace-engineering-memory/v1",
-        "captured_at": datetime.now(UTC).isoformat(),
-        "project": str(project.resolve()),
-        "handoff": str(handoff.resolve()),
-        "stage": stage,
-        "status": "BLOCKED" if blocked else "CONSISTENT",
-        "gates": [
-            {"number": number, "name": name, "status": status}
-            for number, (name, status) in sorted(gates.items())
-        ],
-        "recorded_shas": shas,
-        "artifacts": artifacts,
-        "quality": quality_payload,
-        "schematic_review": schematic_review,
-        "board_review": board_review,
-        "blocked": blocked,
-        "pending": pending,
-    }
+def gate_reasons(
+    results: list[GateResult], *, offline: bool
+) -> tuple[list[str], list[str], list[str]]:
+    """(blocked, pending, remarks) lines for the design gates of one file."""
+    blocked: list[str] = []
+    pending: list[str] = []
+    remarks: list[str] = []
+    for gate in results:
+        if gate.status in ("FAIL", "REMARK"):
+            (blocked if gate.status == "FAIL" else remarks).append(
+                f"{gate.id} {gate.status}: {len(gate.findings)} finding(s), first: "
+                f"{gate.findings[0].line()}")
+        elif gate.status == "NOT_RUN":
+            (pending if offline else blocked).append(f"{gate.id} NOT_RUN: {gate.note}")
+    return blocked, pending, remarks
 
 
 def gate_report(
@@ -203,18 +124,14 @@ def gate_report(
     stage: str | None = None,
     board: Path | None = None,
     schematic: Path | None = None,
-    centerline_x: list[str] | None = None,
-    centerline_y: list[str] | None = None,
+    native: Path | None = None,
+    rules: Path | None = None,
+    offline: bool = False,
 ) -> dict[str, Any]:
     """The same report the CLI prints with ``--json``, for the MCP tool."""
-    argv = [str(project), "--json"]
-    for flag, value in (
-        ("--stage", stage),
-        ("--board", board),
-        ("--schematic", schematic),
-        ("--centerline-x", ",".join(centerline_x or [])),
-        ("--centerline-y", ",".join(centerline_y or [])),
-    ):
+    argv = [str(project), "--json"] + (["--offline"] if offline else [])
+    for flag, value in (("--stage", stage), ("--board", board), ("--schematic", schematic),
+                        ("--native", native), ("--rules", rules)):
         if value:
             argv += [flag, str(value)]
     output = io.StringIO()
@@ -224,24 +141,54 @@ def gate_report(
     return report
 
 
+def _input(project: Path, shas: dict[str, str], path: Path | None, role: str, label: str,
+           pattern: str, blocked: list[str]) -> Path | None:
+    """The stage's file, checked against the SHA the handoff records for it."""
+    path = path or resolve_unique(project, pattern)
+    if path is not None and not path.is_absolute():
+        path = project / path
+    recorded = shas.get(label)
+    if path is None:
+        blocked.append(f"cannot verify {label} SHA (no unique {pattern})")
+    elif not path.is_file():
+        blocked.append(f"{label} not found: {path}")
+        return None
+    elif recorded is None:
+        blocked.append(f"cannot verify {label} SHA (PCB_BUILD.md has no record)")
+    elif sha256_of(path) != recorded:
+        blocked.append(f"{role} SHA stale: {path.name} does not match PCB_BUILD.md record")
+    return path
+
+
 def main(argv: list[str] | None = None) -> int:
     import argparse
 
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("project", type=Path, help="directory containing PCB_BUILD.md")
-    parser.add_argument("--centerline-x", default="", help="comma-separated refdes on the x datum")
-    parser.add_argument("--centerline-y", default="", help="comma-separated refdes on the y datum")
     parser.add_argument("--board", type=Path, default=None, help="explicit board file override")
     parser.add_argument(
         "--schematic", type=Path, default=None, help="explicit schematic file override"
     )
     parser.add_argument(
         "--stage",
-        choices=("board", "schematic"),
+        choices=STAGES,
         default=None,
-        help="schematic: no board required, gate the schematic with the full offline review "
+        help="schematic: no board required, gate the schematic with the SCH-* gates "
         "(default: the handoff's 'Gate stage:' line, else board)",
     )
+    parser.add_argument("--native", type=Path, default=None,
+                        help="folder of the native acceptance run of the stage's file "
+                        "(default: the handoff's 'Native evidence:' line)")
+    parser.add_argument("--rules", type=Path, default=None,
+                        help="JSON of the project: contract for SCH-RULES, "
+                        "net currents for PCB-WIDTH "
+                        "(default: the handoff's 'Design rules:' line)")
+    parser.add_argument("--offline", action="store_true",
+                        help="let NOT_RUN gates through; the result is then not an acceptance")
+    for datum in ("x", "y"):
+        parser.add_argument(f"--centerline-{datum}", default="",
+                            help="ignored: kept so that older commands still run")
     parser.add_argument("--json", action="store_true", help="emit a machine-readable report")
     args = parser.parse_args(argv)
 
@@ -267,152 +214,83 @@ def main(argv: list[str] | None = None) -> int:
     if stage not in STAGES:
         blocked.append(f"unknown Gate stage '{stage}' (expected one of {', '.join(STAGES)})")
         stage = "board"
-    args.board = args.board or (
-        Path(fields["current board"]) if "current board" in fields else None
-    )
-    args.schematic = args.schematic or (
-        Path(fields["input schematic"]) if "input schematic" in fields else None
-    )
+
+    def declared(flag: Path | None, label: str) -> Path | None:
+        path = flag or (Path(fields[label]) if label in fields else None)
+        return path if path is None or path.is_absolute() else project / path
+
     if not gates:
         blocked.append("PCB_BUILD.md has no parseable gate table rows")
     blocked += check_order(gates)
 
     board = None
     if stage == "board":
-        board = args.board or resolve_unique(project, "*-pcb.dipxml")
-        if board is not None and not board.is_absolute():
-            board = project / board
-        board_sha = shas.get("current board")
-        if board is None:
-            blocked.append("cannot verify current board SHA (no unique *-pcb.dipxml)")
-        elif not board.is_file():
-            blocked.append(f"current board not found: {board}")
-            board = None
-        elif board_sha is None:
-            blocked.append("cannot verify current board SHA (PCB_BUILD.md has no record)")
-        elif sha256_of(board) != board_sha:
-            blocked.append(f"board SHA stale: {board.name} does not match PCB_BUILD.md record")
+        board = _input(project, shas, declared(args.board, "current board"), "board",
+                       "current board", "*-pcb.dipxml", blocked)
+    schematic = _input(project, shas, declared(args.schematic, "input schematic"), "schematic",
+                       "input schematic", "*.dchxml", blocked)
 
-    schematic = args.schematic or resolve_unique(project, "*.dchxml")
-    if schematic is not None and not schematic.is_absolute():
-        schematic = project / schematic
-    schematic_sha = shas.get("input schematic")
-    if schematic is None:
-        blocked.append("cannot verify input schematic SHA (no unique *.dchxml)")
-    elif not schematic.is_file():
-        blocked.append(f"input schematic not found: {schematic}")
-        schematic = None
-    elif schematic_sha is None:
-        blocked.append("cannot verify input schematic SHA (PCB_BUILD.md has no record)")
-    elif sha256_of(schematic) != schematic_sha:
-        blocked.append(f"schematic SHA stale: {schematic.name} does not match PCB_BUILD.md record")
-
-    schematic_review = None
-    if stage == "schematic" and schematic is not None:
-        schematic_review = run_schematic_review(schematic)
-        blocked += [
-            f"schematic review error [{check}] x{count}"
-            for check, count in sorted(schematic_review["errors"].items())
-        ]
-        blocked += [
-            f"schematic review incomplete: {item['check_id']} skipped ({item['reason']})"
-            for item in schematic_review["skipped"]
-        ]
-
-    quality = None
-    board_review = None
-    quality_warnings: list[str] = []
-    quality_summary = ""
-    if board is not None:
-        board_review = _run_offline_review(board)
-        blocked += [
-            f"board review error [{check}] x{count}"
-            for check, count in sorted(board_review["errors"].items())
-        ]
-        quality = run_board_qc(
-            board,
-            [item for item in args.centerline_x.split(",") if item],
-            [item for item in args.centerline_y.split(",") if item],
-        )
-        errors = [item for item in quality.findings if item.severity == "error"]
-        warnings = [item for item in quality.findings if item.severity == "warning"]
-        blocked += [f"QC error [{item.code}] {item.message}" for item in errors]
-        quality_warnings = [f"warning [{item.code}] {item.message}" for item in warnings]
-        quality_warnings += [
-            f"native refill required [{item.code}] {item.message}"
-            for item in quality.findings
-            if item.code == "pour_connectivity_unverified"
-        ]
-        quality_summary = (
-            f"QC: hard_errors={quality.hard_error_count} warnings={quality.warning_count} "
-            f"score={quality.score:.1f} unrouted={quality.unrouted_connection_count} "
-            f"stitch_coverage={quality.stitching_coverage_ratio}"
-        )
+    target = board if stage == "board" else schematic
+    results: list[GateResult] = []
+    pending_gates: list[str] = []
+    remarks: list[str] = []
+    if target is not None:
+        try:
+            # A board is judged against the stage's schematic as well (PCB-NETLIST).
+            results = run_gates(target, native=declared(args.native, "native evidence"),
+                                rules=declared(args.rules, "design rules"),
+                                schematic=schematic if stage == "board" else None)
+        except (OSError, ValueError) as error:
+            blocked.append(f"design gates cannot read {target.name}: {error}")
+        found, pending_gates, remarks = gate_reasons(results, offline=args.offline)
+        blocked += found
 
     pending = [
         f"gate {number} ({name})"
         for number, (name, status) in sorted(gates.items())
         if status in OPEN_STATUSES | {"FAIL"}
-    ]
-    if board_review is not None:
-        pending += [
-            f"board review incomplete: {item['check_id']} skipped ({item['reason']})"
-            for item in board_review["skipped"]
-        ]
-    report = _report(
-        stage=stage,
-        project=project,
-        handoff=handoff,
-        gates=gates,
-        shas=shas,
-        board=board,
-        schematic=schematic,
-        quality=quality,
-        schematic_review=schematic_review,
-        board_review=board_review,
-        blocked=blocked,
-        pending=pending,
-    )
+    ] + pending_gates
     if args.json:
-        print(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True))
+        artifacts = {role: {"path": str(path), "sha256": sha256_of(path)}
+                     for role, path in (("board", board), ("schematic", schematic))
+                     if path is not None}
+        print(json.dumps({
+            "schema": "diptrace-engineering-memory/v1",
+            "captured_at": datetime.now(UTC).isoformat(),
+            "project": str(project),
+            "handoff": str(handoff),
+            "stage": stage,
+            "status": "BLOCKED" if blocked else "CONSISTENT",
+            "offline": args.offline,
+            "gates": [
+                {"number": number, "name": name, "status": status}
+                for number, (name, status) in sorted(gates.items())
+            ],
+            "recorded_shas": shas,
+            "artifacts": artifacts,
+            "design_gates": [gate.to_dict() for gate in results],
+            "blocked": blocked,
+            "pending": pending,
+            "remarks": remarks,
+        }, ensure_ascii=False, indent=2, sort_keys=True))
         return 1 if blocked else 0
-    for warning in quality_warnings:
-        print(warning)
-    if quality_summary:
-        print(quality_summary)
-    if board_review is not None:
-        print(
-            f"Board review: {board_review['check_count']} checks, "
-            f"errors={sum(board_review['errors'].values())}, "
-            f"warnings={sum(board_review['warnings'].values())}"
-        )
-        for check, count in sorted(board_review["warnings"].items()):
-            print(f"warning [{check}] x{count}")
-        for item in board_review["skipped"]:
-            print(f"board review incomplete: {item['check_id']} skipped ({item['reason']})")
-    if schematic_review is not None:
-        listed = ", ".join(f"{k} x{v}" for k, v in sorted(schematic_review["warnings"].items()))
-        print(
-            f"Schematic review: {schematic_review['check_count']} checks, "
-            f"errors={sum(schematic_review['errors'].values())}, warnings: {listed or 'none'}"
-        )
-        automatic = sum(
-            row.get("automatic_markings", 0)
-            for row in (schematic_review["readability"] or {}).get("sheets", [])
-        )
-        if automatic:
-            print(f"Automatic markings to inspect at native page fit: {automatic}")
+    for gate in results:
+        print(gate.line())
     if blocked:
         print("BLOCKED:")
         for item in blocked:
             print(f"  - {item}")
+        if results and target is not None:
+            print(f"All findings: makepcb {target}")
         return 1
-    print(
-        "PASS: handoff consistent, "
-        + ("schematic review clean" if stage == "schematic" else "headless QC green")
-    )
+    print(f"PASS: handoff consistent, {stage} gates passed")
+    if remarks:
+        print(f"Remarks on the drawing ({len(remarks)} gates, not blocking): "
+              + ", ".join(item.split(",")[0] for item in remarks))
+    if args.offline and pending_gates:
+        print("OFFLINE: " + "; ".join(pending_gates) + " -- this is not an acceptance")
     if pending:
-        print("Pending manual gates: " + "; ".join(pending))
+        print("Pending: " + "; ".join(pending))
     return 0
 
 

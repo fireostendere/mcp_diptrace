@@ -23,7 +23,18 @@ from diptrace_mcp.review import run_checks
 from diptrace_mcp.server import create_server
 from diptrace_mcp.xml_document import DipTraceDocument
 from scripts.pcb_quality_gate import main as quality_gate_main
-from scripts.pcb_quality_gate import run_schematic_review
+
+
+def run_schematic_review(path: Path) -> dict:
+    """The offline review of one file, counted per check, as run_review reports it."""
+    snapshot = build_snapshot(DipTraceDocument.load(path, 128 * 1024 * 1024))
+    findings, metrics, _, _ = run_checks(snapshot, categories=None)
+    counts: dict[str, dict[str, int]] = {'error': {}, 'warning': {}}
+    for item in findings:
+        bucket = counts.setdefault(item.severity, {})
+        bucket[item.check_id] = bucket.get(item.check_id, 0) + 1
+    return {'errors': counts['error'], 'warnings': counts['warning'],
+            'readability': metrics.get('schematic.readability')}
 
 
 def _root() -> ET.Element:
@@ -377,7 +388,7 @@ def test_public_mcp_contract_defaults_to_all_sheets_and_preserves_scope(tmp_path
     assert path.read_bytes() == source
 
 
-def test_quality_gate_fails_for_a_crossing_on_an_inactive_sheet(
+def test_quality_gate_reports_a_crossing_on_an_inactive_sheet(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture,
 ):
     root = _root()
@@ -395,8 +406,13 @@ def test_quality_gate_fails_for_a_crossing_on_an_inactive_sheet(
     assert quality_gate_main() == 1
     report = json.loads(capsys.readouterr().out)
     assert report['status'] == 'BLOCKED'
-    assert report['schematic_review']['errors'] == {'schematic.readability.wire_crossing': 1}
-    assert report['schematic_review']['readability']['checked_sheet_indices'] == [0, 1, 2]
+    crossing = next(g for g in report['design_gates'] if g['id'] == 'SCH-CROSSING')
+    # A crossing is a remark on the drawing; what blocks here are the gates that did not run.
+    assert crossing['status'] == 'REMARK' and crossing['numbers']['sheets_checked'] == 3
+    assert crossing['numbers']['findings_per_sheet'] == {'0': 0, '1': 0, '2': 1}
+    assert crossing['findings'][0]['where'] == 'sheet 2'
+    assert any(item.startswith('SCH-CROSSING REMARK: 1 finding(s)') for item in report['remarks'])
+    assert any(item.startswith('SCH-NATIVE NOT_RUN') for item in report['blocked'])
     assert path.read_bytes() == ET.tostring(root)
 
 

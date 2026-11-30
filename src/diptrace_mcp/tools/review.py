@@ -119,9 +119,10 @@ def register(mcp: DipTraceFastMCP, service: DipTraceService) -> None:
     @mcp.tool(
         description=(
             "Check a project's PCB_BUILD.md handoff: gate-table order, recorded SHAs "
-            "against the files, and the stage's offline check (board: headless QC with "
-            "copper connectivity; schematic: full review with nothing skipped). status "
-            "BLOCKED lists why. Native DRC/ERC and manual gates stay outside this tool."
+            "against the files, and the stage's design gates (schematic: SCH-*, board: "
+            "PCB-*; makePCB docs/QUALITY_GATES.md). status BLOCKED lists why: a gate that FAILs "
+            "or was NOT_RUN blocks, so native ERC/DRC needs the handoff's 'Native "
+            "evidence:' folder. centerline_x/centerline_y are accepted and ignored."
         )
     )
     def run_quality_gate(
@@ -143,6 +144,4 @@ def register(mcp: DipTraceFastMCP, service: DipTraceService) -> None:
             stage=stage,
             board=resolve(board) if board else None,
             schematic=resolve(schematic) if schematic else None,
-            centerline_x=centerline_x,
-            centerline_y=centerline_y,
         )

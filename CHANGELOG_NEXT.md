@@ -109,6 +109,18 @@ Version `2.0.0` collects everything in this section; none of it is part of those
 
 ## Changed
 
+- **breaking:** the stage decision of `scripts/pcb_quality_gate.py` and `run_quality_gate`
+  comes from the design gates of makePCB (https://github.com/fireostendere/makePCB, a new
+  runtime dependency pinned to a commit), not from the offline review and the headless QC.
+  Those passed symbols 0.07 mm from foreign nets, applied one board's CP2102 thermal-via
+  exception to every project and let a board stage pass with skipped checks. A gate on
+  what can stop the circuit or the board FAILs and blocks; a gate on how the drawing reads
+  REMARKs and never blocks; a gate that was not run blocks unless `--offline`. The board
+  stage also compares the board with the handoff's schematic (PCB-NETLIST) and checks the
+  file's manufacturing minimums (PCB-FAB). The handoff's `Native evidence:` and
+  `Design rules:` lines name the native run and the project's rules. The report carries
+  `design_gates` instead of `quality`, `schematic_review` and `board_review`;
+  `centerline_x`/`centerline_y` are accepted and ignored;
 - **breaking (2.0):** Python 3.11 is the minimum. Python 3.10 reached end of life in
   October 2026; the `tomli` fallback dependency and its import branches are gone;
 - **breaking (2.0):** the public surface is 151 tools. `apply_plan` replaces

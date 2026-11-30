@@ -11,14 +11,12 @@ def test_memory_event_is_idempotent_and_rag_readable(tmp_path: Path):
         "status": "BLOCKED",
         "gates": [{"number": 7, "status": "PARTIAL"}],
         "artifacts": {"board": {"path": "board.dipxml", "sha256": "abc"}},
-        "quality": {
-            "hard_error_count": 1,
-            "warning_count": 0,
-            "unrouted_connection_count": 2,
-            "score": 1.0,
-            "findings": [{"severity": "error", "code": "ROUTE", "message": "unrouted"}],
-        },
-        "blocked": ["QC error [ROUTE] unrouted"],
+        "design_gates": [
+            {"id": "PCB-UNROUTED", "status": "FAIL",
+             "findings": [{"message": "net is in 2 pieces"}]},
+            {"id": "PCB-ANGLES", "status": "PASS", "findings": []},
+        ],
+        "blocked": ["PCB-UNROUTED FAIL: 1 finding(s), first: board: SIG: net is in 2 pieces"],
         "pending": ["gate 8 (Pours)"],
     }
     path = tmp_path / "memory.md"
@@ -27,5 +25,6 @@ def test_memory_event_is_idempotent_and_rag_readable(tmp_path: Path):
     assert not append_event(path, report)
     text = path.read_text(encoding="utf-8")
     assert "PARTIAL" in text
-    assert "unrouted" in text
+    assert "- Design gates: PCB-UNROUTED=FAIL, PCB-ANGLES=PASS" in text
+    assert "- `PCB-UNROUTED`: 1 finding(s), first: net is in 2 pieces" in text
     assert render_event(report).startswith("<!-- quality-gate-event:")
