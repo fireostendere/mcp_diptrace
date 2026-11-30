@@ -113,12 +113,14 @@ def test_power_multilayer_signal_routes_and_via_spans() -> None:
 
 
 def test_power_multilayer_expected_offline_drc_contract() -> None:
+    document = _document()
     findings, _metrics, skipped, _check_count = run_checks(
-        build_snapshot(_document()),
+        build_snapshot(document),
+        document=document,
         categories={"placement", "connectivity", "clearance"},
     )
     errors = [finding for finding in findings if finding.severity == "error"]
     assert skipped == []
-    assert [(finding.check_id, finding.net_ids) for finding in errors] == [
-        ("pcb.net_without_traces", ["net_88cfb1fd0bfebd02"])
-    ]
+    # The power nets are left to pours the file does not hold, so their ratlines remain.
+    assert [finding.check_id for finding in errors] == ["makepcb.PCB-UNROUTED"]
+    assert errors[0].measured == 21

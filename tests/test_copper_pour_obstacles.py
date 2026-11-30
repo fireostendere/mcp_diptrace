@@ -2,19 +2,15 @@ from __future__ import annotations
 
 import xml.etree.ElementTree as ET
 from pathlib import Path
-from typing import Any
 
 import pytest
 
 import diptrace_mcp.geometry_backend as geometry_backend
-import diptrace_mcp.review as review_module
 import diptrace_mcp.routing as routing_module
 from diptrace_mcp.adapters import build_snapshot
 from diptrace_mcp.copper_pours import add_copper_pours
 from diptrace_mcp.errors import RoutingError
-from diptrace_mcp.findings import Finding
 from diptrace_mcp.geometry_backend import shapely_available
-from diptrace_mcp.review import run_checks
 from diptrace_mcp.routing import RouteConnectionConfig, synthesize_route
 from diptrace_mcp.xml_document import DipTraceDocument
 
@@ -115,99 +111,16 @@ def _route_config(document: DipTraceDocument) -> RouteConnectionConfig:
     )
 
 
-def _pour_findings(document: DipTraceDocument) -> tuple[list[Finding], dict[str, Any]]:
-    findings, metrics, _, _ = run_checks(
-        build_snapshot(document),
-        categories={"clearance"},
-    )
-    pours = [item for item in findings if item.pour_geometry == "boundary_only"]
-    return pours, metrics["pcb.trace_object_clearance"]
 
 
-def test_trace_to_pour_clearance_uses_boundary_and_discloses_scope() -> None:
-    document = _document_with_pour(
-        ((14, 8), (16, 8), (16, 10), (14, 10)),
-        trace=((10, 9), (20, 9)),
-    )
-
-    findings, metrics = _pour_findings(document)
-
-    assert len(findings) == 1
-    finding = findings[0]
-    assert finding.title == "Trace-to-copper-pour clearance violation"
-    assert finding.rule_source == "DRC/LayClearances/LayClearance.TraceToCopper"
-    assert finding.pour_geometry == "boundary_only"
-    assert finding.geometry_accuracy == ("exact" if shapely_available() else "approximate")
-    assert metrics["pour_candidate_pairs_checked"] == 1
-    assert metrics["pour_geometry"] == "boundary_only"
 
 
-def test_trace_to_pour_discloses_missing_trace_to_copper_rule() -> None:
-    document = _document_with_pour(
-        ((14, 8), (16, 8), (16, 10), (14, 10)),
-        trace_to_copper=None,
-        trace=((10, 9), (20, 9)),
-    )
-
-    findings, metrics = _pour_findings(document)
-
-    assert findings == []
-    assert metrics["pour_candidate_pairs_checked"] == 0
-    assert metrics["pour_boundaries_without_trace_to_copper_rule"] == 1
 
 
-@pytest.mark.parametrize(
-    ("net_id", "layer"),
-    (("0", "0"), ("1", "1")),
-    ids=("same-net", "different-layer"),
-)
-def test_trace_to_pour_clearance_exempts_same_net_and_other_layers(
-    net_id: str,
-    layer: str,
-) -> None:
-    document = _document_with_pour(
-        ((14, 8), (16, 8), (16, 10), (14, 10)),
-        net_id=net_id,
-        layer=layer,
-        trace=((10, 9), (20, 9)),
-    )
-
-    findings, metrics = _pour_findings(document)
-
-    assert findings == []
-    assert metrics["pour_candidate_pairs_checked"] == 0
 
 
-@pytest.mark.skipif(not shapely_available(), reason="geometry extra is not installed")
-def test_trace_to_pour_exact_polygon_avoids_bbox_false_positive() -> None:
-    document = _document_with_pour(
-        ((11, 8), (15, 8), (15, 10)),
-        trace=((10, 9), (12, 9)),
-    )
-
-    findings, metrics = _pour_findings(document)
-
-    assert findings == []
-    assert metrics["pour_candidate_pairs_checked"] == 1
-    assert metrics["pour_geometry_accuracy"] == "exact"
 
 
-def test_trace_to_pour_fallback_is_conservative_and_marked_approximate(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    document = _document_with_pour(
-        ((11, 8), (15, 8), (15, 10)),
-        trace=((10, 9), (12, 9)),
-    )
-    monkeypatch.setattr(geometry_backend, "shapely_available", lambda: False)
-    monkeypatch.setattr(review_module, "shapely_available", lambda: False)
-
-    findings, metrics = _pour_findings(document)
-
-    assert len(findings) == 1
-    assert findings[0].geometry_accuracy == "approximate"
-    assert findings[0].confidence == 0.5
-    assert metrics["pour_geometry_accuracy"] == "aabb_approximate"
 
 
 def test_router_avoids_different_net_pour_boundary() -> None:

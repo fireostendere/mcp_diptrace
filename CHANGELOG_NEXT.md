@@ -109,6 +109,18 @@ Version `2.0.0` collects everything in this section; none of it is part of those
 
 ## Changed
 
+- **breaking:** `run_review` runs the makePCB design gates (`makepcb.<GATE>` findings: a
+  gate on what can stop the circuit is an `error`, a gate on how the drawing reads a
+  `warning`) in place of ten checks they replace: `pcb.net_without_traces`,
+  `pcb.trace_clearance`, `pcb.trace_object_clearance`, `pcb.silk_overlap`,
+  `schematic.unconnected_pin`, `schematic.anonymous_net_name`,
+  `schematic.sheet_containment`, `schematic.label_support_overlap`,
+  `schematic.text_collision`, `schematic.excessive_wire_detour`, and the
+  `schematic.readability` check with its module. Drawing defects no longer block. A write
+  is refused when it adds an open net, a short or a clearance between nets, or two
+  schematic nets in contact (makePCB `PCB-UNROUTED`, `PCB-CLEARANCE`, `SCH-CONTACT`); a
+  first thin trace or a first wire is no longer refused for how it looks. A file makePCB
+  cannot read, such as one with a NaN clearance, fails the review instead of reading clean;
 - **breaking:** the stage decision of `scripts/pcb_quality_gate.py` and `run_quality_gate`
   comes from the design gates of makePCB (https://github.com/fireostendere/makePCB, a new
   runtime dependency pinned to a commit), not from the offline review and the headless QC.

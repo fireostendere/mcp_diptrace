@@ -72,14 +72,12 @@ native DipTrace DRC or ERC.
 
 ### Schematic readability review
 
-The existing `run_review` tool accepts `profile="schematic_readability"` without
-adding a new tool. Omit `sheets` to check every schematic sheet, including
-documentary overview. Only this dedicated profile accepts the explicit bounded
-`sheets` selector (1–256 unique existing zero-based indices); other profiles reject
-it. `schematic_review` always runs the registered readability check design-wide.
-Reports contain a per-sheet coverage/geometry ledger and deterministic findings;
-missing geometry is a structured skip, not a clean PASS. See
-[the implemented boundaries](REVIEW_ENGINE.md#design-wide-schematic-readability).
+`run_review(profile="schematic_readability")` runs makePCB's gates on how the drawing
+reads on every schematic sheet, including documentary overview. Only this profile
+accepts the explicit bounded `sheets` selector (1–256 unique existing zero-based
+indices), which keeps the findings of those sheets; other profiles reject it.
+`schematic_review` always runs every gate design-wide. See
+[schematic coverage](REVIEW_ENGINE.md#schematic-coverage).
 No profile invokes native ERC or establishes native font/visual acceptance.
 
 ## Annotations and argument strictness

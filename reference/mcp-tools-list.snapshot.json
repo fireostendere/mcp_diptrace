@@ -1,6 +1,6 @@
 {
-  "canonical_descriptor_bytes": 112847,
-  "canonical_descriptor_sha256": "f08399429fa88497040ded0160ac3545ba11862531a061298b34cac66b19b7d1",
+  "canonical_descriptor_bytes": 112890,
+  "canonical_descriptor_sha256": "31d66cd5a6d4c13fdac0ab745c6ead3fe4a45cd2a10b4b5412fb398211e010a0",
   "format_version": 1,
   "tool_count": 151,
   "tools": [
@@ -5537,7 +5537,7 @@
             "type": "string"
           },
           "profile": {
-            "description": "board_review / schematic_review: every registered PCB / schematic check. schematic_readability: all-sheet visual geometry, or explicitly selected sheets; not native ERC. drc_basic: PCB placement, connectivity, clearance. erc_basic: schematic connectivity and metadata. connectivity. component_clearance: overlap and board containment. silkscreen. manufacturing_geometry: minimum feature, edge, drill, annular ring. dfm_basic: DFM geometry and stackup. dfa_basic: assembly. dft_basic: testpoint coverage. bom_basic: MPN/DNP metadata. thermal_basic: power and thermal metadata.",
+            "description": "board_review / schematic_review: every registered PCB / schematic check and makePCB gate. schematic_readability: makePCB's gates on how the drawing reads, all sheets or explicitly selected sheets; not native ERC. drc_basic: PCB placement, connectivity, clearance. erc_basic: schematic connectivity and metadata. connectivity. component_clearance: overlap and board containment. silkscreen. manufacturing_geometry: minimum feature, edge, drill, annular ring. dfm_basic: DFM geometry and stackup. dfa_basic: assembly. dft_basic: testpoint coverage. bom_basic: MPN/DNP metadata. thermal_basic: power and thermal metadata.",
             "enum": [
               "board_review",
               "schematic_review",

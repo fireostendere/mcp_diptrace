@@ -399,7 +399,7 @@ requires-dist = [
     { name = "hatchling", marker = "extra == 'dev'", specifier = ">=1.27,<2" },
     { name = "hypothesis", marker = "extra == 'dev'", specifier = ">=6.135,<7" },
     { name = "jsonschema", marker = "extra == 'dev'", specifier = ">=4.24,<5" },
-    { name = "makepcb", git = "https://github.com/fireostendere/makePCB?rev=4b3be0a92ad1ec18767f8cf863e08a4dadb7df3c" },
+    { name = "makepcb", git = "https://github.com/fireostendere/makePCB?rev=ca4a10e3c8a9f522a43c11848027e758e2e907cf" },
     { name = "mcp", specifier = ">=1.30.0,<1.31" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.16,<2" },
     { name = "pillow", marker = "sys_platform == 'win32' and extra == 'headless-gui'", specifier = ">=13,<14" },
@@ -737,7 +737,7 @@ wheels = [
 [[package]]
 name = "makepcb"
 version = "0.1.0"
-source = { git = "https://github.com/fireostendere/makePCB?rev=4b3be0a92ad1ec18767f8cf863e08a4dadb7df3c#4b3be0a92ad1ec18767f8cf863e08a4dadb7df3c" }
+source = { git = "https://github.com/fireostendere/makePCB?rev=ca4a10e3c8a9f522a43c11848027e758e2e907cf#ca4a10e3c8a9f522a43c11848027e758e2e907cf" }
 
 [[package]]
 name = "mcp"

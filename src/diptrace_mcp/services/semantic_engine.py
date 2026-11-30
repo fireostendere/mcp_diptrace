@@ -15,6 +15,7 @@ from ..errors import (
     Sha256MismatchError,
     TransactionConflictError,
 )
+from ..makepcb_checks import WRITE_GUARD
 from ..operations import (
     DeleteTraceOperation,
     SemanticOperation,
@@ -199,8 +200,10 @@ class SemanticEngineService:
         before = build_snapshot(document)
         result = _apply_bounded_semantic_operations(document, operations)
         after = build_snapshot(result.document)
-        before_findings, _, _, _ = run_checks(before)
-        after_findings, _, _, _ = run_checks(after)
+        before_findings, _, _, _ = run_checks(before, document=document)
+        after_findings, _, _, _ = run_checks(after, document=result.document)
+        before_findings = [item for item in before_findings if _guards_writes(item.check_id)]
+        after_findings = [item for item in after_findings if _guards_writes(item.check_id)]
         before_errors: dict[str, int] = {}
         after_errors: dict[str, int] = {}
         for finding in before_findings:
@@ -274,3 +277,8 @@ class SemanticEngineService:
                 else []
             ),
         }
+
+
+def _guards_writes(check_id: str) -> bool:
+    """A registered check guards every write; of the makePCB gates only WRITE_GUARD does."""
+    return not check_id.startswith("makepcb.") or check_id in WRITE_GUARD

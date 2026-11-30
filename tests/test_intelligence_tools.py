@@ -13,7 +13,7 @@ from diptrace_mcp.capabilities import get_capabilities
 from diptrace_mcp.config import Settings
 from diptrace_mcp.errors import (
     CapabilityUnavailableError,
-    DrcRegressionError,
+    ConnectivityRegressionError,
     EditError,
     Sha256MismatchError,
 )
@@ -216,12 +216,13 @@ def test_wired_repair_rejects_fixed_move_that_introduces_a_crossing(
     moved_id = _signal_only_part(document)
 
     # Operator-fixed coordinates cannot override the guarded review: this move
-    # places SIGNAL directly on VCC's endpoint and introduces a foreign-net crossing.
-    with pytest.raises(DrcRegressionError) as captured:
+    # places SIGNAL directly on VCC's endpoint, two nets in contact (makePCB SCH-CONTACT).
+    with pytest.raises(ConnectivityRegressionError) as captured:
         service.plan_schematic_placement_repair(
             path, moves=[{"part": moved_id, "x_mm": 30.0, "y_mm": 20.0}],
         )
-    assert captured.value.details["regressions"]["readability"] == {"before": 0, "after": 1}
+    details = captured.value.details
+    assert (details["before"].get("connectivity", 0), details["after"]["connectivity"]) == (0, 1)
     assert (workspace / "wired.xml").read_bytes() == document.raw_bytes
 
 

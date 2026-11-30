@@ -59,27 +59,21 @@ class ReviewService:
         if sheets is not None and profile != "schematic_readability":
             raise DocumentError("sheets is supported only for profile schematic_readability")
         findings, metrics, skipped, registered_check_count = run_checks(
-            snapshot, categories=categories, sheets=sheets
+            snapshot, document=document, categories=categories, sheets=sheets
         )
-        unsupported_checks: list[dict[str, str]] = []
         assumptions = [
             "All coordinates are normalized to millimetres.",
             "Checks use exported XML geometry only and do not invoke DipTrace DRC/ERC.",
+            "makepcb.* checks are the makePCB design gates: a finding of a gate on what can "
+            "stop the circuit or the board is an error, one of a gate on how the drawing "
+            "reads is a warning. Native ERC/DRC, the project's contract and the board "
+            "against its schematic are judged by run_quality_gate.",
         ]
-        readability = metrics.get("schematic.readability")
-        if isinstance(readability, dict):
-            assumptions.extend(readability["limitations"])
-            if not readability["all_sheets_checked"]:
-                assumptions.append("Readability coverage is scoped, not whole-design acceptance.")
+        if sheets is not None:
+            assumptions.append("Readability coverage is scoped, not whole-design acceptance.")
         if snapshot.board is not None:
             assumptions.append(
                 "Component bboxes are estimated when footprint courtyard/body geometry is absent."
-            )
-            unsupported_checks.append(
-                {
-                    "check_id": "pcb.silk_to_pad",
-                    "reason": "not_implemented",
-                }
             )
         report = self.context.finding_store.create_report(
             document_id=snapshot.info.document_id,
@@ -91,11 +85,6 @@ class ReviewService:
             skipped_checks=skipped,
             registered_check_count=registered_check_count,
         )
-        if unsupported_checks:
-            # Unsupported, unregistered checks are disclosures, not registry entries. Add them
-            # after the registry-only completeness calculation, then persist the full disclosure.
-            report.skipped_checks.extend(unsupported_checks)
-            self.context.finding_store.store(report)
         resources = [
             f"diptrace://document/{snapshot.info.document_id}/review/{report.report_id}",
             f"diptrace://document/{snapshot.info.document_id}/findings",
