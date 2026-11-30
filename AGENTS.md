@@ -175,15 +175,26 @@ footprints, after placement/routing, and after native acceptance/media. If Git
 write access is unavailable, record the exact intended files and commit command
 instead of claiming that a checkpoint exists.
 
-Verify the handoff mechanically before resuming or handing off:
-`PYTHONPATH=src .venv/bin/python scripts/pcb_quality_gate.py <project-dir>`
-checks gate-table ordering, recorded SHAs against the files on disk, and the
-headless QC (`hard_error_count == 0`); non-zero exit means BLOCKED. Gate the
-stage you are in: the handoff's `Gate stage:`, `Input schematic:` and
-`Current board:` lines name the stage and files (CLI flags override them). In
-the schematic stage no board is needed and the full offline schematic review
-replaces board QC. Point these lines at the files being built, never at a
-protected historical revision.
+Verify the handoff mechanically before resuming or handing off with
+[makePCB](https://github.com/fireostendere/makePCB), a separate tool that reads the exported files: `makepcb-handoff
+<project-dir>` checks gate-table ordering, recorded SHAs against the files on
+disk, and the stage's design gates ([QUALITY_GATES.md](https://github.com/fireostendere/makePCB/blob/main/docs/QUALITY_GATES.md));
+non-zero exit means BLOCKED. This server does not call it and does not depend on it. A gate that FAILs blocks, and so does one that was NOT_RUN.
+Gates come in two classes. What can stop the circuit or the board from working
+(netlist, pin types, footprints, the project's electrical contract, conductors
+in contact, what DipTrace does with the file, copper) is a FAIL and must be
+fixed. How the drawing reads (labels, spacing, crossings, trace angles, silk)
+is a REMARK: fix it when it is cheap, never loop on it, never trade it against
+a blocking finding.
+Gate the stage you are in: the handoff's `Gate stage:`, `Input schematic:` and
+`Current board:` lines name the stage and files, `Native evidence:` the folder
+of the native run and `Design rules:` the project's JSON with the electrical
+contract (`schematic`) and the net currents (`nets`); CLI flags override them.
+A schematic without a contract does not pass: SCH-RULES is then NOT_RUN.
+In the schematic stage no board is needed and the SCH-* gates run instead of
+the PCB-* gates. `--offline` lets NOT_RUN gates through and says so; that is a
+working check, not an acceptance. Point these lines at the files being built,
+never at a protected historical revision.
 
 ## Definition of done and stop rules
 
@@ -191,7 +202,9 @@ These rules keep every stage finishable. They decide how evidence is judged;
 they never relax electrical, datasheet, safety or house-style requirements.
 
 - **Schematic stage is PASS** when, on one candidate file: (1) the
-  schematic-stage quality gate exits 0 (zero review errors, no skipped checks);
+  schematic-stage quality gate exits 0 (no gate FAILs, none is NOT_RUN; its
+  SCH-NATIVE gate reads the native run of (2) and (3) and takes only
+  `no_errors_found`);
   (2) a native open/save/re-export keeps every physical pin/pad/net/NC record;
   (3) native ERC reports `no_errors_found`, or `review_required` with the ERC
   client image viewed and reading exactly "No errors found" (record it as

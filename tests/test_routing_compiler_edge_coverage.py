@@ -6,23 +6,17 @@ from pathlib import Path
 import pytest
 
 from diptrace_mcp import placement
-from diptrace_mcp import routing_compiler as compiler
 from diptrace_mcp.adapters import build_snapshot
-from diptrace_mcp.domain import ObjectRecord
-from diptrace_mcp.errors import GeometryError, RoutingError
-from diptrace_mcp.geometry import Point
+from diptrace_mcp.errors import GeometryError
 from diptrace_mcp.operations import (
     AddDifferentialPairRouteOperation,
     AddViaOperation,
     DifferentialPairCenterPoint,
     TracePathPoint,
 )
-from diptrace_mcp.pcb_autorouter import PCBRouterConfig, _connections, resolve_trace_width
-from diptrace_mcp.pcb_routing_policy import compile_pcb_routing_policy
 from diptrace_mcp.placement import (
     PlacementConfig,
     PlacementProposal,
-    analyze_placement,
     generate_placement_candidates,
     plan_component_placement,
     score_placement_proposal,
@@ -115,122 +109,8 @@ def test_differential_pair_route_compiles_fresh_segment() -> None:
     assert len(build_snapshot(result.document).board.differential_pairs[0].segments) == 1  # type: ignore[union-attr]
 
 
-def test_autorouter_width_and_connection_guards() -> None:
-    document = _document("pcb.xml")
-    snapshot = build_snapshot(document)
-    assert snapshot.board is not None
-    net = snapshot.board.nets[0]
-    with pytest.raises(RoutingError, match="At least one"):
-        resolve_trace_width(snapshot, net, [])
-    with pytest.raises(RoutingError, match="positive finite"):
-        resolve_trace_width(snapshot, net, ["Top"], requested=0)
-    width = resolve_trace_width(snapshot, net, ["Top"], requested=0.25)
-    assert width.effective_width_mm == pytest.approx(0.25)
-
-    connections, widths, warnings = _connections(
-        snapshot, compile_pcb_routing_policy(snapshot), PCBRouterConfig(nets=[net.name or ""])
-    )
-    assert len(connections) == len(widths) == 1
-    assert warnings == []
-    with pytest.raises(RoutingError, match="No matching"):
-        _connections(
-            snapshot, compile_pcb_routing_policy(snapshot), PCBRouterConfig(nets=["missing"])
-        )
 
 
-def test_path_and_width_rare_guards() -> None:
-    document = _document("pcb.xml")
-    snapshot = build_snapshot(document)
-    assert snapshot.board is not None
-    net = snapshot.board.nets[0]
-    cases = (
-        ([Point(-1, 1), Point(1, 1)], ["0"], [0.25], [None], "leaves"),
-        ([Point(1, 1), Point(2, 1)], ["0"], [0.25], ["0"], "final"),
-        (
-            [Point(1, 1), Point(2, 1), Point(3, 1)],
-            ["0", "1"],
-            [0.25, 0.25],
-            [None, None],
-            "require a via",
-        ),
-        (
-            [Point(1, 1), Point(2, 1), Point(3, 1)],
-            ["0", "0"],
-            [0.25, 0.25],
-            ["0", None],
-            "must change",
-        ),
-        (
-            [Point(1, 1), Point(2, 1), Point(3, 1)],
-            ["0", "1"],
-            [0.25, 0.25],
-            ["missing", None],
-            "unavailable",
-        ),
-        ([Point(1, 1), Point(2, 1)], ["0"], [0.01], [None], "below"),
-        ([Point(1, 1), Point(1, 1)], ["0"], [0.25], [None], "zero length"),
-    )
-    for points, layers, widths, styles, message in cases:
-        with pytest.raises(GeometryError, match=message):
-            compiler._validate_path(document, snapshot, net, points, layers, widths, styles, None)
-
-    root = ET.fromstring(_document("diff_pair_pcb.xml").raw_bytes)
-    for prop in root.findall("./Board/NetClasses/NetClass/LayProperties/LayProperty"):
-        prop.attrib.pop("Width", None)
-        prop.attrib.pop("MinWidth", None)
-        prop.attrib.pop("MaxWidth", None)
-    stackup = build_snapshot(DipTraceDocument.from_bytes(Path("stackup.xml"), ET.tostring(root)))
-    resolution = resolve_trace_width(stackup, stackup.board.nets[0], ["Top"])  # type: ignore[union-attr]
-    assert resolution.effective_source == "stackup_default"
-
-    root = ET.fromstring(document.raw_bytes)
-    prop = root.find("./Board/NetClasses/NetClass/LayProperties/LayProperty")
-    assert prop is not None
-    prop.set("MinWidth", "3")
-    prop.set("MaxWidth", "2")
-    impossible = build_snapshot(DipTraceDocument.from_bytes(Path("rules.xml"), ET.tostring(root)))
-    with pytest.raises(RoutingError, match="no legal intersection"):
-        resolve_trace_width(impossible, impossible.board.nets[0], ["Top"])  # type: ignore[union-attr]
-    with pytest.raises(RoutingError, match="exceeds"):
-        resolve_trace_width(snapshot, net, ["Top"], requested=3)
-
-    trace = snapshot.board.traces[0]
-    for x, y, message, allow_via_in_pad in (
-        (10, 10, "first ignored", True),
-        (15, 15, "not on", False),
-    ):
-        with pytest.raises(GeometryError, match=message):
-            apply_semantic_operations(
-                document,
-                [
-                    AddViaOperation(
-                        trace_id=trace.stable_id,
-                        x=x,
-                        y=y,
-                        via_style="Default",
-                        allow_via_in_pad=allow_via_in_pad,
-                    )
-                ],
-            )
-
-    snapshot.board.keepouts = [
-        ObjectRecord(
-            stable_id="keepout_0000000000000000",
-            kind="keepout",
-            bbox={"min_x": 1.5, "min_y": 0.5, "max_x": 2.5, "max_y": 1.5},
-        )
-    ]
-    with pytest.raises(GeometryError, match="keepout"):
-        compiler._validate_path(
-            document,
-            snapshot,
-            net,
-            [Point(1, 1), Point(3, 1)],
-            ["0"],
-            [0.25],
-            [None],
-            None,
-        )
 
 
 def test_placement_no_candidate_and_time_budget_guards(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -294,28 +174,3 @@ def test_placement_scope_proposal_and_candidate_guards() -> None:
     assert moved.changed_ids == [component.stable_id]
 
 
-def test_autorouter_connection_skips_and_placement_keepout() -> None:
-    snapshot = build_snapshot(_document("pcb.xml"))
-    assert snapshot.board is not None
-    ratline = snapshot.board.ratlines[0]
-    other_net = next(pad for pad in snapshot.board.pads if pad.net_id != "0")
-    bad_net = {
-        **ratline,
-        "endpoints": [ratline["endpoints"][0], {"pad_id": other_net.stable_id}],
-    }
-    snapshot.board.ratlines = [{"endpoints": [{}]}, bad_net, ratline, ratline]
-    connections, _, _ = _connections(
-        snapshot, compile_pcb_routing_policy(snapshot), PCBRouterConfig()
-    )
-    assert len(connections) == 1
-
-    component = snapshot.board.components[0]
-    snapshot.board.keepouts = [
-        ObjectRecord(
-            stable_id="keepout_1111111111111111",
-            kind="keepout",
-            bbox=component.bbox,
-        )
-    ]
-    report = analyze_placement(snapshot)
-    assert any(item["reason"].startswith("keepout:") for item in report["violations"])

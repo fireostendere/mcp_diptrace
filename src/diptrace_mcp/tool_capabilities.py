@@ -15,7 +15,6 @@ _GROUPS = {
         "document_info": "get_document_info summarize_design",
         "document_catalog": "scan_diptrace_documents",
         "roundtrip_evidence_validation": "validate_roundtrip_evidence",
-        "quality_gate": "run_quality_gate",
         "board_model": "get_board_model",
         "schematic_model": "get_schematic_model",
         "library_models": (

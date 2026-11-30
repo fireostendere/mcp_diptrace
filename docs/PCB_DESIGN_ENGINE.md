@@ -12,7 +12,7 @@ Unknown edge rate, current, impedance, stackup, material, temperature or datashe
 remain unknown until explicitly supplied and source-bound.
 
 The higher-level generations remain internal engines; the public MCP contract remains at
-151 tools.
+150 tools.
 
 ## Default authoring policy
 
@@ -117,51 +117,6 @@ Quality errors feed hard dimensions. Compactness, centering, symmetry, plane, st
 thermal, silkscreen and loop metrics feed disclosed soft comparison. Candidate selection
 never invents traces, vias, stackup facts, current ratings or solver results.
 
-## Whole-board pipeline and guarded apply
-
-`pcb_whole_board.py` composes the existing bounded stages:
-
-1. select placement candidate;
-2. apply placement and planned routes in memory;
-3. compact an unlocked simple rectangular outline around occupied geometry;
-4. request Top/Bottom GND pours and distributed stitching for ordinary two-layer boards;
-5. repair/normalize silkscreen;
-6. run final deterministic quality review.
-
-The roadmap closure adds a guarded package-level plan/apply contract around that composition.
-The plan records:
-
-- exact source SHA-256;
-- exact candidate SHA-256;
-- deterministic plan identity and stage list;
-- semantic/connectivity deltas, warnings and assumptions;
-- final `PCBQualityReview` and native-required/refill-required status.
-
-Apply rechecks stale source identity and hard review blockers, writes through the existing
-backup/transaction boundary, validates post-write identity and rolls back on bounded failure.
-Preview and commit are tied to the same planned result identity.
-
-Authoritative DipTrace refill, real thermal spoke geometry, plane connectivity and native DRC
-are not fabricated by the package layer. M1 remains required before stronger whole-board
-native-quality/refill claims or default public mutation.
-
-## Quantitative engineering estimates
-
-`physics_estimates.py` adds bounded explicit-input calculations for:
-
-- trace DC resistance;
-- via DC resistance;
-- voltage drop;
-- aggregate loss budget;
-- first-order thermal estimates.
-
-Every result records exact inputs, formula/method identity, source revision/SHA/locator,
-assumptions, limitations and sensitivity terms. Missing geometry, material, current or source
-facts return `unknown`; there are no silent typical-value substitutions.
-
-M3 governs source applicability. M8 governs physical correlation/sign-off. These helpers are
-engineering estimates, not field-solver or laboratory proof.
-
 ## Copper pours and stitching
 
 `copper_pours.py` can request explicit-net pour boundaries, four-spoke thermal intent and
@@ -172,8 +127,7 @@ thermal-spoke geometry.
 ## DSN/SES integration
 
 The existing DSN exporter, SES parser and bounded importer remain the Specctra exchange
-path. `specctra_analysis.py` adds non-mutating structure/importability screening. A clean
-pre-import analysis does not replace post-import connectivity/DRC/native round-trip
+path. An SES import does not replace post-import connectivity/DRC/native round-trip
 validation.
 
 ## Testing

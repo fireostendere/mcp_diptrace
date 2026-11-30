@@ -2,7 +2,7 @@
 
 ## Public contract
 
-DipTrace MCP currently exposes **151 registered MCP tools**. The complete public `tools/list` response is generated and frozen in:
+DipTrace MCP currently exposes **150 registered MCP tools**. The complete public `tools/list` response is generated and frozen in:
 
 `reference/mcp-tools-list.snapshot.json`
 
@@ -32,7 +32,7 @@ The exact names and schemas are in the generated snapshot. Conceptually the publ
 - bounded external jobs/adapters;
 - release/readiness and other project-owned analysis helpers.
 
-Use MCP introspection rather than copying a manually maintained 151-item list into application code or documentation.
+Use MCP introspection rather than copying a manually maintained 150-item list into application code or documentation.
 
 ### Consolidated tools (post-`v0.4.0`)
 
@@ -138,7 +138,6 @@ The public tool surface is not permission to bypass those boundaries.
 | `set_board_outline` | Replaces the outline with a straight-edged polygon | Refuses a locked outline or one that cuts off objects the current outline contains; no holes, cutouts or arcs |
 | `delete_parts` | Deletes schematic parts and their net membership | A wire left on a deleted pin is refused; delete it in the same transaction |
 | `delete_net_labels` | Deletes the visual labels of one net | Labels are annotations; connectivity is unchanged |
-| `run_quality_gate` | The `PCB_BUILD.md` handoff check: gate order, recorded SHAs, and the stage's offline check | Read-only; native DRC/ERC and manual gates stay outside it |
 | `run_native_check` | Starts a native DipTrace helper (`pcb_acceptance`, `schematic_acceptance`, `schematic_erc`, `xml_export`) on a SHA-checked private copy as a background job | Source or frozen-helper dispatch; needs a reviewed installed build and external-execution policy; job completion is not native acceptance |
 | `plan_add_wire` | Read-only bounded wire-candidate preview with quality and placement feedback | Existing net/endpoints and an initial path are required; inspect `accept_route` and feedback, then use `add_wire` for independently validated writes |
 | `run_native_export` | Starts native Gerber X2, NC Drill and pick-and-place evidence collection from saved PCB XML on a private copy | Requires exact `expected_sha256`, reviewed Windows build and external-execution policy; raw outputs/manifest are not CAM inspection or fabrication sign-off |

@@ -188,7 +188,7 @@ or raw XML edits.
 | G6 | Schematic deletes: part, sheet, net label, net; PCB component removal | `apply_xml_edits` | S each |
 | G7 | Board text add/delete/set content | none | S |
 | G8 | Create/delete net class, differential pair, via style; write DRC rules/stackup | Seed document | M |
-| G9 | Stage quality gate and headless QC as a tool | `scripts/pcb_quality_gate.py`, checkout only | M |
+| G9 | Stage quality gate and headless QC as a tool | `pcb_quality_gate.py`, checkout only | M |
 | G10 | Paginated schematic readers (sheets, wires, labels, ports) | Unbounded `get_schematic_model` | S |
 | G11 | Public wire planner for `add_wire` | Caller supplies every point | M |
 | G12 | `place_builtin_component` inside a transaction (`txid`) | Separate commit per Net Port | S |

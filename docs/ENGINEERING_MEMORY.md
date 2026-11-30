@@ -12,13 +12,11 @@ The durable engineering record has three layers:
 3. The external `mcp-rag` service indexes that directory for retrieval; it is a
    search layer, not an authority and never promotes a gate to `PASS`.
 
-After updating a project's handoff, capture the current result:
+After updating a project's handoff, capture the current result with [makePCB](https://github.com/fireostendere/makePCB), a
+separate tool:
 
 ```bash
-PYTHONPATH=src .venv/bin/python scripts/record_quality_gate_memory.py dut-controller-reva \
-  --board dut-controller-reva-pcb.dipxml \
-  --schematic dut-controller-reva.dchxml \
-  --memory ../docs/engineering-memory/dut-controller-reva.md
+makepcb-memory my-board --memory docs/engineering-memory/my-board.md
 ```
 
 The command is idempotent for the same handoff/artifact state. A blocked result

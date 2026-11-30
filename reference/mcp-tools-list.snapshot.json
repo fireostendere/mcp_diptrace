@@ -1,8 +1,8 @@
 {
-  "canonical_descriptor_bytes": 112773,
-  "canonical_descriptor_sha256": "f24d367a17f292473f9db934e6dbd6d84b7bceb2a2a2aba6a37d0f0e8b6896d1",
+  "canonical_descriptor_bytes": 111902,
+  "canonical_descriptor_sha256": "3e0da4ff6d407738ea7facf8a2f928955234d6dc863320be23c2f65d55810940",
   "format_version": 1,
-  "tool_count": 151,
+  "tool_count": 150,
   "tools": [
     {
       "annotations": {
@@ -5469,56 +5469,6 @@
         "type": "object"
       },
       "name": "run_openems_stripline_analysis",
-      "outputSchema": {
-        "additionalProperties": true,
-        "type": "object"
-      }
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Check a project's PCB_BUILD.md handoff: gate-table order, recorded SHAs against the files, and the stage's offline check (board: headless QC with copper connectivity; schematic: full review with nothing skipped). status BLOCKED lists why. Native DRC/ERC and manual gates stay outside this tool.",
-      "inputSchema": {
-        "properties": {
-          "board": {
-            "type": "string"
-          },
-          "centerline_x": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "centerline_y": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
-          "project_dir": {
-            "description": "Project directory holding PCB_BUILD.md.",
-            "type": "string"
-          },
-          "schematic": {
-            "type": "string"
-          },
-          "stage": {
-            "enum": [
-              "board",
-              "schematic"
-            ],
-            "type": "string"
-          }
-        },
-        "required": [
-          "project_dir"
-        ],
-        "type": "object"
-      },
-      "name": "run_quality_gate",
       "outputSchema": {
         "additionalProperties": true,
         "type": "object"

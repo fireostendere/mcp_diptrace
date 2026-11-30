@@ -57,7 +57,7 @@ manufacturability override anything here.
    pad object id to the nearest same-net pad, width per net class.
 8. Verify: `run_review(profile="connectivity")` with zero opens, `run_review(profile="drc_basic")`,
    `review_testpoint_coverage`, then continue the house gate order
-   (`scripts/pcb_quality_gate.py`) if this board uses one.
+   (makePCB's `makepcb-handoff`) if this board uses one.
 
 ## Report
 

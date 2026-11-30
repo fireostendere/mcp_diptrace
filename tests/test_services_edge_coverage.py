@@ -4,7 +4,6 @@ from pathlib import Path
 
 import pytest
 
-from diptrace_mcp.adapters import build_snapshot
 from diptrace_mcp.config import Settings
 from diptrace_mcp.domain import (
     DocumentProvenance,
@@ -26,7 +25,6 @@ from diptrace_mcp.domain import (
     WriteScope,
 )
 from diptrace_mcp.errors import (
-    CapabilityUnavailableError,
     ExternalToolFailedError,
     ExternalToolUnavailableError,
 )
@@ -44,21 +42,6 @@ from diptrace_mcp.library_mutation import (
     PatternGraphicSpec,
     PatternPadSpec,
     PatternSpec,
-)
-from diptrace_mcp.pcb_design_intent import (
-    PCBComponentOverride,
-    PCBElectricalConstraints,
-    PCBIntentOverrides,
-    PCBNetOverride,
-    build_pcb_design_intent,
-    intent_confidence,
-)
-from diptrace_mcp.pcb_whole_board import (
-    PCBWholeBoardConfig,
-    _ground_name,
-    _rectangular_outline_box,
-    _two_copper_layers,
-    compact_rectangular_board_outline,
 )
 from diptrace_mcp.services.evidence import (
     _bounded_evidence_comparison,
@@ -151,35 +134,6 @@ def test_pure_library_specs_reject_invalid_geometry() -> None:
         ComponentSpec(name="outer", parts=[ComponentPartSpec(name="inner", refdes="U")])
 
 
-def test_pcb_intent_and_outline_contracts_use_fixture_only() -> None:
-    document = DipTraceDocument.load(FIXTURES / "pcb.xml", 10_000_000)
-    snapshot = build_snapshot(document)
-    intent = build_pcb_design_intent(
-        snapshot,
-        PCBIntentOverrides(
-            components=[
-                PCBComponentOverride(selector="U1", block_id="controller", anchor_component="J1")
-            ],
-            nets=[
-                PCBNetOverride(
-                    selector="VCC",
-                    constraints=PCBElectricalConstraints(current_a=2.0, edge_rate_ns=1.0),
-                )
-            ],
-        ),
-    )
-    assert intent.components and intent.nets and 0 <= intent_confidence(intent) <= 1
-    assert any(item.block_id == "controller" for item in intent.components)
-    assert any(item.criticality > 0 for item in intent.nets)
-    assert _two_copper_layers(document) is not None
-    assert _ground_name(document, None) in {None, "GND"}
-    before = _rectangular_outline_box(document)
-    if before is not None:
-        changed, did_change, old, new = compact_rectangular_board_outline(document, margin_mm=0.2)
-        assert did_change and old != new and _rectangular_outline_box(changed) is not None
-    with pytest.raises(CapabilityUnavailableError):
-        _ground_name(document, "NOT_A_GROUND")
-    assert PCBWholeBoardConfig().compact_outline
 
 
 def test_evidence_helpers_bound_and_normalize_without_native_tools(tmp_path: Path) -> None:

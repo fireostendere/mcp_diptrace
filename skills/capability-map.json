@@ -280,8 +280,7 @@
       "run_review",
       "analyze_release_readiness",
       "get_findings",
-      "get_finding",
-      "run_quality_gate"
+      "get_finding"
     ],
     "transaction_and_jobs": [
       "begin_transaction",

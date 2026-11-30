@@ -46,7 +46,7 @@ Current cross-domain implementation detail is in [EDA_INTELLIGENCE.md](EDA_INTEL
 
 Not part of the immutable `v0.4.0` bytes:
 
-- the public surface is 151 tools: consolidated after `v0.4.0`
+- the public surface is 150 tools: consolidated after `v0.4.0`
   (`run_review(profile=...)` replaces fourteen review tools; see
   [MCP_TOOLS.md](MCP_TOOLS.md) for the mapping), revised once (annotations, strict
   arguments, `ok` on success, schematic SHA for sync) and extended with nine tools
@@ -76,7 +76,7 @@ Not part of the immutable `v0.4.0` bytes:
 - native PCB round-trip, schematic acceptance, native XML export and recording accept
   DipTrace 5.3.5.1 next to 5.3.0.3, each with its own reviewed menu profile, and the
   native-windows CI job runs them as a standard user;
-- `scripts/pcb_quality_gate.py` gates the schematic stage as well as the board stage,
+- `pcb_quality_gate.py` gates the schematic stage as well as the board stage,
   with per-stage done criteria in `AGENTS.md`;
 - `run_review(profile="schematic_readability")` reviews every sheet;
 - the packaged skill catalog (capability map 2.4.0) was reviewed by executing its
@@ -356,7 +356,7 @@ Historical dated release/acceptance/audit records remain excluded from current-s
 
 # Public contracts
 
-- 151 registered MCP tools (the frozen public contract recorded in
+- 150 registered MCP tools (the frozen public contract recorded in
   `reference/mcp-tools-list.snapshot.json`);
 - stable structured error envelope;
 - server-owned worker-thread boundary;
@@ -403,7 +403,7 @@ Higher-level EDA modules should continue to prefer typed package internals and a
 | headless GUI | hidden Win32 desktop helper implemented with selectable `hidden`/`native` open -> Save -> close plus isolated cinematic capture; real DipTrace actions remain claim-specific evidence |
 | documentation drift | evergreen code/docs guard implemented and CI-tested; stale public tool counts are rejected |
 | offline review / QC | profiles bound to document kind; copper connectivity in the board gate, disclosed missing geometry and corrected differential impedance; silkscreen box rotation open (B6) |
-| public contract | 151 tools with annotations, strict arguments, a uniform success envelope and qualified tool → capability mappings (B14 closed) |
+| public contract | 150 tools with annotations, strict arguments, a uniform success envelope and qualified tool → capability mappings (B14 closed) |
 | native manufacturing export | `run_native_export` wraps the Windows `native_cad` path as a SHA-bound private-copy job; implementation/tests, not native CAM acceptance |
 
 # Permanent limitations / non-claims

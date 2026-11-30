@@ -2,10 +2,10 @@
 
 Copy the section below into the board project's `PCB_BUILD.md`. Replace all angle
 brackets with actual values; use `none` where no evidence or commit exists yet.
-The `Gate stage`, `Input schematic` and `Current board` lines (paths relative to the
-project), the hash labels and the numbered table rows are parsed by
-`scripts/pcb_quality_gate.py`
-in a source checkout. The wheel does not ship that project-specific script.
+The `Gate stage`, `Input schematic`, `Current board`, `Native evidence` and `Design rules`
+lines (paths relative to the project), the hash labels and the numbered table rows are
+parsed by
+makePCB's `makepcb-handoff`, a separate tool.
 
 ---
 
@@ -20,6 +20,8 @@ Input schematic SHA-256: `<64 lowercase hexadecimal characters>`
 Input board before edits: <path and SHA-256, or none for a new build>
 Current board: <path>
 Current board SHA-256: `<64 lowercase hexadecimal characters>`
+Native evidence: <folder of the native acceptance run of the gated file, or none>
+Design rules: <the project's JSON: electrical contract for SCH-RULES, net currents for PCB-WIDTH>
 
 | Gate | Status | Evidence |
 |---|---|---|
@@ -33,7 +35,7 @@ Current board SHA-256: `<64 lowercase hexadecimal characters>`
 | 8. Zero ratlines | PENDING | <connectivity evidence> |
 | 9. GND pours and stitching | PENDING | <both sides and coverage> |
 | 10. Silkscreen | PENDING | <clearance and readability> |
-| 11. Headless QC | PENDING | <hard_error_count == 0> |
+| 11. Headless QC | PENDING | <design gates: no FAIL, none NOT_RUN> |
 | 12. Native refill/connectivity/DRC | PENDING | <native evidence and hashes> |
 | 13. Media and release inspection | PENDING | <PCB, MP4, GIF; CAM if in scope> |
 
