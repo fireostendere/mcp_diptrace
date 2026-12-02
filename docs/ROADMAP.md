@@ -356,7 +356,7 @@ Historical dated release/acceptance/audit records remain excluded from current-s
 
 # Public contracts
 
-- 150 registered MCP tools (the frozen public contract recorded in
+- 151 registered MCP tools (the frozen public contract recorded in
   `reference/mcp-tools-list.snapshot.json`);
 - stable structured error envelope;
 - server-owned worker-thread boundary;
@@ -403,7 +403,7 @@ Higher-level EDA modules should continue to prefer typed package internals and a
 | headless GUI | hidden Win32 desktop helper implemented with selectable `hidden`/`native` open -> Save -> close plus isolated cinematic capture; real DipTrace actions remain claim-specific evidence |
 | documentation drift | evergreen code/docs guard implemented and CI-tested; stale public tool counts are rejected |
 | offline review / QC | profiles bound to document kind; copper connectivity in the board gate, disclosed missing geometry and corrected differential impedance; silkscreen box rotation open (B6) |
-| public contract | 150 tools with annotations, strict arguments, a uniform success envelope and qualified tool → capability mappings (B14 closed) |
+| public contract | 151 tools with annotations, strict arguments, a uniform success envelope and qualified tool → capability mappings (B14 closed) |
 | native manufacturing export | `run_native_export` wraps the Windows `native_cad` path as a SHA-bound private-copy job; implementation/tests, not native CAM acceptance |
 
 # Permanent limitations / non-claims

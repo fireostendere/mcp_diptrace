@@ -54,7 +54,7 @@ The PCB media was regenerated and visually rechecked after the 17-via update on
 
 ## Current status
 
-Version `2.0.0` is the release candidate on `main`: 150 tools, Python 3.11+, one
+Version `2.0.0` is the release candidate on `main`: 151 tools, Python 3.11+, one
 `apply_plan` tool for every stored plan. It breaks the `0.4.0` contract; the removed
 tool names and their replacements are in [MCP_TOOLS.md](docs/MCP_TOOLS.md), the
 candidate record and its open evidence gates in
@@ -116,7 +116,7 @@ is not yet published.
 
 ## What it provides
 
-The public MCP surface currently registers 150 tools. Runtime `get_capabilities`
+The public MCP surface currently registers 151 tools. Runtime `get_capabilities`
 publishes qualified `tool_capabilities` mappings and document-dependent feature
 flags; policy, installed native builds and evidence still determine whether a call
 can run. A true feature flag is not permission or native acceptance.

@@ -35,6 +35,7 @@ from .operations import (
     AddSheetOperation,
     AddTestpointOperation,
     AddWireOperation,
+    ApplyTraceEditsOperation,
     AssignNetsToClassOperation,
     ClearPanelizationOperation,
     ConnectPinsOperation,
@@ -74,6 +75,7 @@ from .routing_compiler import (
     apply_routing_operation,
     via_pad_violation_pairs,
 )
+from .trace_edits import apply_trace_edits
 from .xml_document import (
     DipTraceDocument,
     RawTreeSnapshot,
@@ -153,6 +155,7 @@ def apply_semantic_operations(
                 SetComponentPatternOperation,
                 SetComponentSideOperation,
                 SyncSchematicToPcbOperation,
+                ApplyTraceEditsOperation,
             ),
         )
         before_via_pad = via_pad_violation_pairs(snapshot, 0.0) if check_via_pad else set()
@@ -3724,6 +3727,7 @@ SEMANTIC_OPERATION_HANDLERS: dict[type[SemanticOperation], SemanticOperationHand
     DeletePartsOperation: _adapt_semantic_handler(_apply_delete_parts),
     SetBoardOutlineOperation: _adapt_semantic_handler(_apply_set_board_outline),
     DeleteNetLabelsOperation: _adapt_semantic_handler(_apply_delete_net_labels),
+    ApplyTraceEditsOperation: _adapt_semantic_handler(apply_trace_edits),
 }
 for _routing_operation_type in ROUTING_OPERATION_TYPES:
     SEMANTIC_OPERATION_HANDLERS[_routing_operation_type] = _apply_routing_dispatch

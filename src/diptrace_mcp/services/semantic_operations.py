@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import math
 from collections.abc import Callable, Sequence
 from typing import Any
@@ -10,6 +11,7 @@ from ..domain import (
 )
 from ..errors import (
     DocumentError,
+    EditError,
 )
 from ..geometry import BBox, Point, distance, point_in_polygon
 from ..operations import (
@@ -20,6 +22,7 @@ from ..operations import (
     AddTraceOperation,
     AddViaOperation,
     AddWireOperation,
+    ApplyTraceEditsOperation,
     AssignNetsToClassOperation,
     ClearPanelizationOperation,
     ConnectPinsOperation,
@@ -58,6 +61,9 @@ from ..operations import (
     UpdateNetClassRulesOperation,
 )
 from .context import DocumentGateway, ServiceContext, read_success
+
+TRACE_EDITS_SCHEMA = "makepcb.edits.v1"
+MAX_TRACE_EDITS_FILE_BYTES = 8 * 1024 * 1024
 
 SemanticWrite = Callable[
     [SemanticOperation, str | None, bool, str | None, str | None], dict[str, Any]
@@ -1190,6 +1196,32 @@ class SemanticOperationsService:
                 "clearance": clearance,
             }
         )
+        return self.semantic_write(operation, path, dry_run, expected_sha256, txid)
+
+    def apply_trace_edits(
+        self,
+        edits_path: str,
+        *,
+        path: str | None = None,
+        dry_run: bool = True,
+        expected_sha256: str | None = None,
+        txid: str | None = None,
+    ) -> dict[str, Any]:
+        """Stage a makepcb.edits.v1 file as one all-or-nothing semantic operation."""
+        edit_file = self.context.settings.resolve_allowed_path(edits_path)
+        if not edit_file.is_file():
+            raise EditError("edits_path must identify a regular JSON file")
+        with edit_file.open("rb") as handle:
+            raw = handle.read(MAX_TRACE_EDITS_FILE_BYTES + 1)
+        if len(raw) > MAX_TRACE_EDITS_FILE_BYTES:
+            raise EditError("Trace edits file exceeds the 8 MiB limit")
+        try:
+            payload = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise EditError("Trace edits file must contain valid UTF-8 JSON") from exc
+        if not isinstance(payload, dict) or payload.get("schema") != TRACE_EDITS_SCHEMA:
+            raise EditError(f"Trace edits file must be a {TRACE_EDITS_SCHEMA} object")
+        operation = ApplyTraceEditsOperation.model_validate({"edits": payload.get("edits")})
         return self.semantic_write(operation, path, dry_run, expected_sha256, txid)
 
     def delete_trace(

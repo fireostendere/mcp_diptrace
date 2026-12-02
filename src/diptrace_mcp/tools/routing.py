@@ -70,6 +70,23 @@ def register(mcp: DipTraceFastMCP, service: DipTraceService) -> None:
         )
 
     @mcp.tool()
+    def apply_trace_edits(
+        edits_path: str,
+        path: str | None = None,
+        dry_run: bool = True,
+        expected_sha256: str | None = None,
+        txid: str | None = None,
+    ) -> dict[str, Any]:
+        """Apply a makepcb.edits.v1 file of trace edits as one write; one bad edit refuses all."""
+        return service.apply_trace_edits(
+            edits_path,
+            path=path,
+            dry_run=dry_run,
+            expected_sha256=expected_sha256,
+            txid=txid,
+        )
+
+    @mcp.tool()
     def delete_trace(
         selector: SelectorInput,
         allow_connectivity_regression: bool = False,
