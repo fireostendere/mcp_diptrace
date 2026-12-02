@@ -9,6 +9,10 @@ Version `2.0.0` collects everything in this section; none of it is part of those
   schematic placement repair, silkscreen, route or SES import). The plan record
   carries its own type; package-level plan types keep their own guarded apply path
   and are refused;
+- `apply_trace_edits` (151 tools): applies a makePCB `makepcb.edits.v1` file (replace,
+  remove and add trace runs, vias where the layer changes, static vias elsewhere, part
+  moves) as one guarded semantic write with preview and commit; an edit whose run is not
+  on the board, passes a via or meets other copper refuses the whole file, naming the edit;
 - nine tools: `add_copper_pours` and `delete_copper_pours` (pour
   boundaries with optional free stitching vias), `set_board_outline`, `delete_parts`,
   `delete_net_labels`, `run_quality_gate` (the handoff gate, now shipped in the package

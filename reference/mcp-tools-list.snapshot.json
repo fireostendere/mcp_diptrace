@@ -1,8 +1,8 @@
 {
-  "canonical_descriptor_bytes": 111902,
-  "canonical_descriptor_sha256": "3e0da4ff6d407738ea7facf8a2f928955234d6dc863320be23c2f65d55810940",
+  "canonical_descriptor_bytes": 112531,
+  "canonical_descriptor_sha256": "12d5c99142342e5305af952d8d2f4ff6db86684adbf710d34d597e6bd1a94634",
   "format_version": 1,
-  "tool_count": 150,
+  "tool_count": 151,
   "tools": [
     {
       "annotations": {
@@ -968,6 +968,43 @@
         "type": "object"
       },
       "name": "apply_plan",
+      "outputSchema": {
+        "additionalProperties": true,
+        "type": "object"
+      }
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Apply a makepcb.edits.v1 file of trace edits as one write; one bad edit refuses all. dry_run=true only previews; write with dry_run=false after reviewing it, passing its expected_sha256.",
+      "inputSchema": {
+        "properties": {
+          "dry_run": {
+            "default": true,
+            "type": "boolean"
+          },
+          "edits_path": {
+            "type": "string"
+          },
+          "expected_sha256": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string"
+          },
+          "txid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "edits_path"
+        ],
+        "type": "object"
+      },
+      "name": "apply_trace_edits",
       "outputSchema": {
         "additionalProperties": true,
         "type": "object"
@@ -6256,6 +6293,7 @@
                   "add_trace",
                   "add_differential_pair_route",
                   "replace_trace",
+                  "apply_trace_edits",
                   "delete_trace",
                   "set_trace_width",
                   "add_via",

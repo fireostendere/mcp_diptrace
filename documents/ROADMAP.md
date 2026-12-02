@@ -14,7 +14,7 @@ operator, licensed software, physical hardware, legal authority, or independent
 approval.
 
 The published release is still `v0.4.0` (167 tools). Everything below describes
-post-release `main`, whose public surface is 150 tools. On 2026-11-22 the repository
+post-release `main`, whose public surface is 151 tools. On 2026-11-22 the repository
 owner selected version `2.0.0` for this state; it is a release candidate
 ([record](../docs/releases/v2.0.0.md)). The native and client gates below stay open
 and are listed there as not claimed; they are not passed by the version change.
@@ -92,7 +92,7 @@ gates they named stay claim-triggered.
 | A7 bounded quantitative physics | implemented; M3/M8 for claims |
 | A8 evidence campaign aggregation | implemented; promotion stays M11 |
 
-Since then `main` also gained: the consolidated public surface (now 150 tools), DipTrace 5.3.5.1
+Since then `main` also gained: the consolidated public surface (now 151 tools), DipTrace 5.3.5.1
 native profiles next to 5.3.0.3, Linux/macOS host installation, the schematic stage
 of the quality gate with per-stage done criteria, design-wide schematic readability
 review, and the reviewed fifteen-skill catalog.

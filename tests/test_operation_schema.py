@@ -47,7 +47,7 @@ def test_stage_operation_kind_schema_matches_parser_registry(
     listed_tools: dict[str, Any],
 ) -> None:
     registry_kinds = set(semantic_operation_kinds())
-    assert len(registry_kinds) == 44
+    assert len(registry_kinds) == 45
     assert set(get_args(OperationKind)) == registry_kinds
 
     stage_tool = listed_tools["stage_operations"]
@@ -299,7 +299,7 @@ def test_every_write_tool_description_discloses_dry_run_contract(
         if "dry_run" in tool.inputSchema.get("properties", {})
     }
 
-    assert len(write_tools) == 53
+    assert len(write_tools) == 54
     for name in write_tools:
         tool = listed_tools[name]
         assert _DRY_RUN_DESCRIPTION in (tool.description or ""), name

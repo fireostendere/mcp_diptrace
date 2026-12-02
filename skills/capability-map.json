@@ -208,6 +208,7 @@
       "inspect_autorouter_result",
       "route_connections",
       "replace_trace",
+      "apply_trace_edits",
       "delete_trace",
       "set_trace_width",
       "move_via",

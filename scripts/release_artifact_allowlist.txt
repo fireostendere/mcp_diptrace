@@ -382,6 +382,7 @@ src/diptrace_mcp/tools/routing.py
 src/diptrace_mcp/tools/schematic.py
 src/diptrace_mcp/tools/signal_integrity.py
 src/diptrace_mcp/tools/transactions.py
+src/diptrace_mcp/trace_edits.py
 src/diptrace_mcp/transactions.py
 src/diptrace_mcp/via_styles.py
 src/diptrace_mcp/windows_configurator.py
@@ -599,6 +600,7 @@ tests/test_store_identifiers.py
 tests/test_sync_initial_placement.py
 tests/test_synthetic_fixture_pack.py
 tests/test_tool_gaps.py
+tests/test_trace_edits.py
 tests/test_transaction_recovery.py
 tests/test_transaction_service_edge_coverage.py
 tests/test_trust_model.py

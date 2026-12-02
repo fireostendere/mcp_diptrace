@@ -96,7 +96,9 @@ _GROUPS = {
         "copper_pour_edits": "add_copper_pours delete_copper_pours",
         "board_outline": "set_board_outline",
         "testpoints": "add_testpoints move_testpoints remove_testpoints",
-        "trace_primitives": "add_trace replace_trace delete_trace set_trace_width",
+        "trace_primitives": (
+            "add_trace replace_trace delete_trace set_trace_width apply_trace_edits"
+        ),
         "via_primitives": "add_via move_via delete_via set_via_style",
         "bom_export": "export_bom",
         "fabrication_manifest_export": "export_fabrication_outputs",

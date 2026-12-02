@@ -1,8 +1,16 @@
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Discriminator,
+    Field,
+    Tag,
+    field_validator,
+    model_validator,
+)
 
 from .domain import QuerySelector, StrictModel
 from .xml_document import reject_forbidden_xml_declarations
@@ -397,6 +405,112 @@ class ReplaceTraceOperation(SemanticOperation):
         default=None, ge=0.0, allow_inf_nan=False, description=_MM_FIELD_DESCRIPTION
     )
     allow_via_in_pad: bool = False
+
+
+_EDIT_POINTS_DESCRIPTION = "Trace points [x, y] in millimetres, in order along the trace."
+# [x, y] as a list: staged operations are compared after a JSON round trip.
+_EditPoint = Annotated[list[float], Field(min_length=2, max_length=2)]
+
+
+class ReplaceTraceEdit(StrictModel):
+    """Lay the run of one trace through ``old`` again through ``new`` (makepcb.edits.v1)."""
+
+    op: Literal["replace"] = "replace"
+    net: str = Field(min_length=1, max_length=1_000)
+    layer: str = Field(min_length=1, max_length=256)
+    width: float = Field(gt=0.0, description=_MM_FIELD_DESCRIPTION)
+    old: list[_EditPoint] = Field(
+        min_length=2, max_length=10_000, description=_EDIT_POINTS_DESCRIPTION
+    )
+    new: list[_EditPoint] = Field(
+        min_length=2, max_length=10_000, description=_EDIT_POINTS_DESCRIPTION
+    )
+
+
+class RemoveTraceEdit(StrictModel):
+    """Delete the run of one trace through ``points`` and the net's vias at ``vias``."""
+
+    op: Literal["remove"]
+    net: str = Field(min_length=1, max_length=1_000)
+    layer: str | None = Field(default=None, min_length=1, max_length=256)
+    points: list[_EditPoint] | None = Field(
+        default=None, min_length=2, max_length=10_000, description=_EDIT_POINTS_DESCRIPTION
+    )
+    vias: list[_EditPoint] | None = Field(
+        default=None, min_length=1, max_length=10_000, description="Via positions in millimetres."
+    )
+
+    @model_validator(mode="after")
+    def validate_target(self) -> RemoveTraceEdit:
+        if self.points is None and self.vias is None:
+            raise ValueError("a remove edit names points, vias or both")
+        if self.points is not None and self.layer is None:
+            raise ValueError("a remove edit with points needs their layer")
+        return self
+
+
+class TraceEditVia(StrictModel):
+    pad: float = Field(gt=0.0, description=_MM_FIELD_DESCRIPTION)
+    drill: float = Field(gt=0.0, description=_MM_FIELD_DESCRIPTION)
+
+
+class AddTraceEdit(StrictModel):
+    """A new trace; ``layers`` names each segment's layer, ``vias`` the via positions."""
+
+    op: Literal["add"]
+    net: str = Field(min_length=1, max_length=1_000)
+    width: float = Field(gt=0.0, description=_MM_FIELD_DESCRIPTION)
+    points: list[_EditPoint] = Field(
+        min_length=2, max_length=10_000, description=_EDIT_POINTS_DESCRIPTION
+    )
+    layers: list[str] = Field(min_length=1, max_length=10_000)
+    via: TraceEditVia | None = None
+    vias: list[_EditPoint] | None = Field(
+        default=None,
+        max_length=10_000,
+        description="Via positions in millimetres; omitted: where the layer changes.",
+    )
+
+    @model_validator(mode="after")
+    def validate_layers(self) -> AddTraceEdit:
+        if len(self.layers) != len(self.points) - 1:
+            raise ValueError("layers needs one entry per segment (len(points) - 1)")
+        changes = any(a != b for a, b in zip(self.layers, self.layers[1:], strict=False))
+        if self.via is None and (self.vias or (self.vias is None and changes)):
+            raise ValueError("a trace with vias needs the via pad and drill")
+        return self
+
+
+class MovePartEdit(StrictModel):
+    """A part turned counter-clockwise by ``rotate`` degrees about ``about``, then shifted."""
+
+    op: Literal["move"]
+    ref: str = Field(min_length=1, max_length=256)
+    dx: float = Field(description=_MM_FIELD_DESCRIPTION)
+    dy: float = Field(description=_MM_FIELD_DESCRIPTION)
+    rotate: float = 0.0
+    about: _EditPoint = Field(description="The centre of the turn, [x, y] in millimetres.")
+
+
+def _trace_edit_op(value: Any) -> str:
+    op = value.get("op", "replace") if isinstance(value, dict) else getattr(value, "op", "")
+    return str(op)
+
+
+TraceEdit = Annotated[
+    Annotated[ReplaceTraceEdit, Tag("replace")]
+    | Annotated[RemoveTraceEdit, Tag("remove")]
+    | Annotated[AddTraceEdit, Tag("add")]
+    | Annotated[MovePartEdit, Tag("move")],
+    Discriminator(_trace_edit_op),
+]
+
+
+class ApplyTraceEditsOperation(SemanticOperation):
+    """The edits of one makepcb.edits.v1 file; one refused edit refuses them all."""
+
+    kind: Literal["apply_trace_edits"] = "apply_trace_edits"
+    edits: list[TraceEdit] = Field(min_length=1, max_length=10_000)
 
 
 class DeleteTraceOperation(SelectorOperation):
@@ -830,6 +944,7 @@ _OPERATION_TYPES: dict[str, type[SemanticOperation]] = {
     "add_trace": AddTraceOperation,
     "add_differential_pair_route": AddDifferentialPairRouteOperation,
     "replace_trace": ReplaceTraceOperation,
+    "apply_trace_edits": ApplyTraceEditsOperation,
     "delete_trace": DeleteTraceOperation,
     "set_trace_width": SetTraceWidthOperation,
     "add_via": AddViaOperation,
@@ -877,6 +992,7 @@ OperationKind = Literal[
     "add_trace",
     "add_differential_pair_route",
     "replace_trace",
+    "apply_trace_edits",
     "delete_trace",
     "set_trace_width",
     "add_via",
