@@ -16,6 +16,7 @@ from ..errors import (
     TransactionConflictError,
 )
 from ..operations import (
+    ApplyTraceEditsOperation,
     DeleteTraceOperation,
     SemanticOperation,
     SyncSchematicToPcbOperation,
@@ -211,7 +212,7 @@ class SemanticEngineService:
                 after_errors[finding.category] = after_errors.get(finding.category, 0) + 1
         allow_connectivity_regression = any(
             (
-                isinstance(operation, DeleteTraceOperation)
+                isinstance(operation, (DeleteTraceOperation, ApplyTraceEditsOperation))
                 and operation.allow_connectivity_regression
             )
             or isinstance(operation, SyncSchematicToPcbOperation)

@@ -1206,6 +1206,7 @@ class SemanticOperationsService:
         dry_run: bool = True,
         expected_sha256: str | None = None,
         txid: str | None = None,
+        allow_connectivity_regression: bool = False,
     ) -> dict[str, Any]:
         """Stage a makepcb.edits.v1 file as one all-or-nothing semantic operation."""
         edit_file = self.context.settings.resolve_allowed_path(edits_path)
@@ -1221,7 +1222,12 @@ class SemanticOperationsService:
             raise EditError("Trace edits file must contain valid UTF-8 JSON") from exc
         if not isinstance(payload, dict) or payload.get("schema") != TRACE_EDITS_SCHEMA:
             raise EditError(f"Trace edits file must be a {TRACE_EDITS_SCHEMA} object")
-        operation = ApplyTraceEditsOperation.model_validate({"edits": payload.get("edits")})
+        operation = ApplyTraceEditsOperation.model_validate(
+            {
+                "edits": payload.get("edits"),
+                "allow_connectivity_regression": allow_connectivity_regression,
+            }
+        )
         return self.semantic_write(operation, path, dry_run, expected_sha256, txid)
 
     def delete_trace(

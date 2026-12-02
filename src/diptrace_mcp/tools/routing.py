@@ -76,6 +76,7 @@ def register(mcp: DipTraceFastMCP, service: DipTraceService) -> None:
         dry_run: bool = True,
         expected_sha256: str | None = None,
         txid: str | None = None,
+        allow_connectivity_regression: bool = False,
     ) -> dict[str, Any]:
         """Apply a makepcb.edits.v1 file of trace edits as one write; one bad edit refuses all."""
         return service.apply_trace_edits(
@@ -84,6 +85,7 @@ def register(mcp: DipTraceFastMCP, service: DipTraceService) -> None:
             dry_run=dry_run,
             expected_sha256=expected_sha256,
             txid=txid,
+            allow_connectivity_regression=allow_connectivity_regression,
         )
 
     @mcp.tool()

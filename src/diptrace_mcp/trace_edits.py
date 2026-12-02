@@ -65,6 +65,12 @@ def apply_trace_edits(
 ) -> tuple[dict[str, Any], int]:
     patches = 0
     summary: list[dict[str, Any]] = []
+    # via marks before any edit: a via a remove edit names may already have gone with a run an
+    # earlier edit removed
+    at_start: dict[str, list[Point]] = {}
+    for edit in operation.edits:
+        if isinstance(edit, RemoveTraceEdit) and edit.vias and edit.net not in at_start:
+            at_start[edit.net] = _via_marks(document, _element(snapshot, _net(snapshot, edit.net)))
     for number, edit in enumerate(operation.edits):
         if number:  # later edits are checked against the copper the earlier ones laid
             snapshot = build_snapshot(document)
@@ -77,7 +83,9 @@ def apply_trace_edits(
             if isinstance(edit, AddTraceEdit):
                 trace_xml_id, count = _add(document, snapshot, edit)
             elif isinstance(edit, RemoveTraceEdit):
-                trace_xml_id, count = _remove_edit(document, snapshot, edit)
+                trace_xml_id, count = _remove_edit(
+                    document, snapshot, edit, at_start.get(edit.net, [])
+                )
             else:
                 trace_xml_id, count = _replace(document, snapshot, edit, edit.old, edit.new)
         except DipTraceMcpError as exc:
@@ -189,15 +197,26 @@ def _check_run(
     trace: ET.Element,
     low: int,
     high: int,
+    removing: bool = False,
 ) -> None:
+    """A run an edit may change. A run that is only removed may pass via marks and other copper of
+    its net
+    between its ends: what it joined is the edits' to join again, and the gates judge the result."""
     elements = trace.findall("./Points/Point")
-    if any(
-        element.get(key) not in (None, "", "-1")
-        for element in elements
-        for key in ("PairPoint", "PairSubPoint")
-    ):
+    # pair membership is the board's <DifferentialPairs>: DipTrace also writes PairPoint on points
+    # of ordinary
+    # traces (1018 of 5613 points on the KVM board, none of them in a pair), so it cannot tell a
+    # pair's trace
+    pair_nets = {
+        item.get(key, "")
+        for item in document.container.findall("./DifferentialPairs/DifferentialPair")
+        for key in ("PosNet", "NegNet")
+    }
+    if net_element.get("Id", "") in pair_nets:
         raise GeometryError("the trace belongs to a differential pair")
     inner = [_point(document, element) for element in elements[low + 1 : high]]
+    if removing:
+        return
     for element, point in zip(elements[low + 1 : high], inner, strict=True):
         if _has_via(element):
             raise GeometryError(f"the run passes a via at ({point.x:g}, {point.y:g})")
@@ -266,7 +285,7 @@ def _replace(
         )
     trace, low, high, reverse = found
     trace_id = trace.get("Id", "")
-    _check_run(document, snapshot, net, net_element, trace, low, high)
+    _check_run(document, snapshot, net, net_element, trace, low, high, removing=new_points is None)
     references = _references(net_element, trace)
     elements = trace.findall("./Points/Point")
     container = trace.find("./Points")
@@ -325,7 +344,10 @@ def _replace(
 
 
 def _remove_edit(
-    document: DipTraceDocument, snapshot: DocumentSnapshot, edit: RemoveTraceEdit
+    document: DipTraceDocument,
+    snapshot: DocumentSnapshot,
+    edit: RemoveTraceEdit,
+    at_start: list[Point] | None = None,
 ) -> tuple[str, int]:
     """The run through ``points`` goes, then the net's vias named in ``vias``."""
     net = _ensure_net_unlocked(snapshot, _net(snapshot, edit.net))
@@ -358,7 +380,9 @@ def _remove_edit(
                 f"the via at ({x:g}, {y:g}) is on a trace point that stays; remove the run "
                 "through it"
             )
-        elif not any(distance(mark, spot) <= CENTRE for mark in marks):
+        elif not any(distance(mark, spot) <= CENTRE for mark in marks) and not any(
+            distance(mark, spot) <= CENTRE for mark in at_start or []
+        ):
             raise GeometryError(f"the net has no via at ({x:g}, {y:g})")
     return trace_xml_id, patches
 
@@ -436,6 +460,30 @@ def _remove(
     return patches + high - low + 1
 
 
+def _through(document: DipTraceDocument, snapshot: DocumentSnapshot, style_id: str) -> None:
+    """makePCB lays through vias. A style that names no Lay1/Lay2 is one in DipTrace 5.3 (the
+    4-layer KVM board's
+    three styles name none, and DipTrace joins its inner pours through them), but on more than two
+    copper layers
+    this server cannot tell it from a blind via: the style a trace edit uses says so, first to last
+    copper layer,
+    as DipTrace's own multilayer export writes it (Lay1="0" Lay2="3")."""
+    assert snapshot.board is not None
+    layers = [str(item.get("id", "")) for item in snapshot.board.layers]
+    element = next(
+        (
+            item
+            for item in document.container.findall("./ViaStyles/ViaStyle")
+            if item.get("Id") == style_id
+        ),
+        None,
+    )
+    if element is None or len(layers) <= 2 or element.get("Lay1") or element.get("Lay2"):
+        return
+    element.set("Lay1", layers[0])
+    element.set("Lay2", layers[-1])
+
+
 def _via_style(document: DipTraceDocument, snapshot: DocumentSnapshot, via: TraceEditVia) -> str:
     """The board's via style of this pad and drill, made when there is none."""
     assert snapshot.board is not None
@@ -444,6 +492,7 @@ def _via_style(document: DipTraceDocument, snapshot: DocumentSnapshot, via: Trac
             abs((style.diameter_mm or 0.0) - via.pad) <= MATCH
             and abs((style.hole_mm or 0.0) - via.drill) <= MATCH
         ):
+            _through(document, snapshot, style.id)
             return style.id
     styles = document.container.find("./ViaStyles")
     if styles is None:
@@ -463,6 +512,11 @@ def _via_style(document: DipTraceDocument, snapshot: DocumentSnapshot, via: Trac
         },
     )
     ET.SubElement(element, "Name").text = f"Via {via.pad:g}/{via.drill:g}"
+    assert snapshot.board is not None
+    layers = [str(item.get("id", "")) for item in snapshot.board.layers]
+    if len(layers) > 2:  # a through via, said so (see _through)
+        element.set("Lay1", layers[0])
+        element.set("Lay2", layers[-1])
     return style_id
 
 

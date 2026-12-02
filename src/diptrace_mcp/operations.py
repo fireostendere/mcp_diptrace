@@ -511,6 +511,9 @@ class ApplyTraceEditsOperation(SemanticOperation):
 
     kind: Literal["apply_trace_edits"] = "apply_trace_edits"
     edits: list[TraceEdit] = Field(min_length=1, max_length=10_000)
+    # a file split into writes under the per-write limit removes in one write what a later
+    # one routes again
+    allow_connectivity_regression: bool = False
 
 
 class DeleteTraceOperation(SelectorOperation):

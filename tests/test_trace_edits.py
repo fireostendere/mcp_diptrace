@@ -429,3 +429,85 @@ def test_makepcb_applies_the_same_edits_to_the_same_copper(
     written = tmp_path / "written.dipxml"
     written.write_bytes(_apply(edits).raw_bytes)
     assert _copper(reader.read_board(written)) == _copper(expected)
+
+
+def _apply_board(
+    raw: bytes, edits: list[dict[str, Any]], *, allow: bool = False
+) -> DipTraceDocument:
+    operation = ApplyTraceEditsOperation.model_validate(
+        {"edits": edits, "allow_connectivity_regression": allow}
+    )
+    result = apply_semantic_operations(
+        DipTraceDocument.from_bytes(Path("board.dipxml"), raw), [operation]
+    )
+    return DipTraceDocument.from_bytes(Path("board.dipxml"), result.raw_bytes)
+
+
+def test_pair_membership_is_the_boards_differential_pairs_not_pair_points() -> None:
+    # DipTrace writes PairPoint on points of ordinary traces too (the KVM board: 1018 such points,
+    # no pair)
+    raw = _board().replace(b'Selected="N" />', b'Selected="N" PairPoint="1" PairSubPoint="0" />')
+    (trace,) = _traces(_apply_board(raw, [STRAIGHTEN]), "A")
+    assert _points(trace) == [(5, 4), (8, 4), (10, 4), (23, 4)]
+    paired = _board().replace(
+        b"<DifferentialPairs />",
+        b'<DifferentialPairs><DifferentialPair Id="0" PosNet="0" NegNet="1" /></DifferentialPairs>',
+    )
+    with pytest.raises(DipTraceMcpError, match="differential pair"):
+        _apply_board(paired, [STRAIGHTEN])
+
+
+def test_a_remove_may_pass_a_via_mark_and_name_a_via_an_earlier_edit_took() -> None:
+    # the run of C through its via mark at (2, 8): a replace may not move it, a remove takes it with
+    # the run
+    through = {"op": "remove", "net": "C", "layer": "Top", "points": [[2, 5], [2, 8], [2, 13]]}
+    again = {"op": "remove", "net": "C", "vias": [[2, 8]]}
+    document = _apply_board(_board(), [through, again], allow=True)
+    assert all((2.0, 8.0) not in _points(t) for t in _traces(document, "C"))
+
+
+def test_a_remove_that_cuts_a_net_needs_leave(tmp_path: Path) -> None:
+    """A file split into writes under the per-write limit removes in one write what a later one
+    routes again."""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    board = workspace / "board.dipxml"
+    board.write_bytes(_board())
+    cut = {
+        "op": "remove",
+        "net": "D",
+        "layer": "Top",
+        "points": [[25, 4], [27, 6], [27, 12], [25, 14]],
+    }
+    edits = workspace / "edits.json"
+    edits.write_text(json.dumps({"schema": "makepcb.edits.v1", "edits": [cut]}))
+    service = DipTraceService(
+        Settings(workspace=workspace, allowed_roots=(workspace,), state_dir=tmp_path / "state")
+    )
+    with pytest.raises(ConnectivityRegressionError):
+        service.apply_trace_edits(str(edits), path=str(board))
+    preview = service.apply_trace_edits(
+        str(edits), path=str(board), allow_connectivity_regression=True
+    )
+    assert preview["transaction"]["status"] == "validated"
+
+
+def test_an_edit_on_four_layers_names_its_through_vias_span() -> None:
+    four = (
+        _board()
+        .replace(
+            b'<Lay Id="1" Type="Signal"><Name>Bottom</Name></Lay>',
+            b'<Lay Id="1" Type="Signal"><Name>Inner 1</Name></Lay>'
+            b'<Lay Id="2" Type="Signal"><Name>Inner 2</Name></Lay>'
+            b'<Lay Id="3" Type="Signal"><Name>Bottom</Name></Lay>',
+        )
+        .replace(b'Lay="1" Width', b'Lay="3" Width')
+    )
+    edit = {**ADD, "layers": ["Top", "Bottom"]}
+    document = _apply_board(four, [edit], allow=True)
+    style = next(
+        s
+        for s in document.container.findall("./ViaStyles/ViaStyle")
+        if (s.get("Size"), s.get("HoleSize")) == ("0.45", "0.2")
+    )
+    assert (style.get("Lay1"), style.get("Lay2")) == ("0", "3")

@@ -565,7 +565,15 @@ def _validate_path(
                 ignored_net_xml_ids or {net.xml_id}
             ):
                 continue
-            if via_box.expand(required).intersects(BBox(**obstacle.bbox)):
+            other = BBox(**obstacle.bbox)
+            if not via_box.expand(required).intersects(other):
+                continue
+            # vias are round: diagonal neighbours whose grown boxes overlap may keep the gap
+            other_centre = Point(
+                (other.min_x + other.max_x) / 2.0, (other.min_y + other.max_y) / 2.0
+            )
+            other_radius = (other.max_x - other.min_x) / 2.0
+            if distance(point, other_centre) - diameter / 2.0 - other_radius < required - 1e-9:
                 raise GeometryError(
                     "Via violates clearance to existing via copper",
                     object_ids=[obstacle.stable_id],

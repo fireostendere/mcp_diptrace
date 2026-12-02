@@ -1,6 +1,6 @@
 {
-  "canonical_descriptor_bytes": 112531,
-  "canonical_descriptor_sha256": "12d5c99142342e5305af952d8d2f4ff6db86684adbf710d34d597e6bd1a94634",
+  "canonical_descriptor_bytes": 112598,
+  "canonical_descriptor_sha256": "12457314c04643b742891be364e4f405d98f10ed6f0e8e78efafb520dc45e049",
   "format_version": 1,
   "tool_count": 151,
   "tools": [
@@ -982,6 +982,10 @@
       "description": "Apply a makepcb.edits.v1 file of trace edits as one write; one bad edit refuses all. dry_run=true only previews; write with dry_run=false after reviewing it, passing its expected_sha256.",
       "inputSchema": {
         "properties": {
+          "allow_connectivity_regression": {
+            "default": false,
+            "type": "boolean"
+          },
           "dry_run": {
             "default": true,
             "type": "boolean"
