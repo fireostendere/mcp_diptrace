@@ -429,3 +429,40 @@ def test_makepcb_applies_the_same_edits_to_the_same_copper(
     written = tmp_path / "written.dipxml"
     written.write_bytes(_apply(edits).raw_bytes)
     assert _copper(reader.read_board(written)) == _copper(expected)
+
+
+@pytest.mark.parametrize("preview_first", [False, True])
+def test_edits_compile_once_per_review_boundary(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, preview_first: bool
+) -> None:
+    from unittest.mock import Mock
+
+    from diptrace_mcp.services import semantic_engine
+
+    board = tmp_path / "board.dipxml"
+    board.write_bytes(_board())
+    edits = tmp_path / "edits.json"
+    edits.write_text(json.dumps({"schema": "makepcb.edits.v1", "edits": [STRAIGHTEN]}))
+    service = DipTraceService(
+        Settings(workspace=tmp_path, allowed_roots=(tmp_path,), state_dir=tmp_path / "state")
+    )
+    compile_edits = Mock(wraps=semantic_engine.apply_semantic_operations)
+    render = Mock(wraps=semantic_engine.render_preview_svg)
+    checks = Mock(wraps=semantic_engine.run_checks)
+    monkeypatch.setattr(semantic_engine, "apply_semantic_operations", compile_edits)
+    monkeypatch.setattr(semantic_engine, "render_preview_svg", render)
+    monkeypatch.setattr(semantic_engine, "run_checks", checks)
+
+    txid = None
+    if preview_first:
+        preview = service.apply_trace_edits(str(edits), path=str(board))["transaction"]
+        txid = preview["txid"]
+        assert compile_edits.call_count == 1 and checks.call_count == 2
+        assert board.read_bytes() == _board()
+    committed = service.apply_trace_edits(
+        str(edits), path=str(board), txid=txid, expected_sha256=_document().sha256, dry_run=False
+    )["transaction"]
+    assert committed["committed_sha256"] == committed["validation_after_preview"]["sha256"]
+    assert compile_edits.call_count == 2 and render.call_count == 1
+    assert checks.call_count == 4  # before + after, independently on preview and commit
+    assert service.transactions.preview_svg_path(committed["txid"]).is_file()

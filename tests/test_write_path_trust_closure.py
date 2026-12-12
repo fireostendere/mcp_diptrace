@@ -185,3 +185,44 @@ def test_live_apply_cannot_preserve_stale_exchange_trust(tmp_path: Path) -> None
 def test_live_session_store_is_the_same_binding_used_by_service(tmp_path: Path) -> None:
     service = _service(tmp_path)
     assert isinstance(service.sessions, SessionStore)
+
+
+def test_plan_preview_requires_its_exact_revision_even_with_a_txid(tmp_path: Path) -> None:
+    from diptrace_mcp.errors import ConfirmationRequiredError, Sha256MismatchError
+
+    board = tmp_path / "board.dip"
+    shutil.copy2(FIXTURES / "pcb.xml", board)
+    service = _service(tmp_path)
+    old = board.read_bytes()
+    board.write_bytes(old + b"\n")
+    txid = service.begin_transaction(str(board))["transaction"]["txid"]
+    board.write_bytes(old)
+    plan = _make_value_plan(service, board, plan_type="autorouter_ses_import")
+    with pytest.raises(Sha256MismatchError, match="requested revision"):
+        service.apply_plan(plan.plan_id, txid=txid)
+    assert service.transactions.read(txid).operations == []
+    with pytest.raises(ConfirmationRequiredError):
+        service.apply_plan(plan.plan_id, dry_run=False)
+    assert board.read_bytes() == old
+
+
+def test_unconfirmed_plan_preview_refuses_a_raced_reload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from diptrace_mcp.errors import Sha256MismatchError
+
+    board = tmp_path / "board.dip"
+    shutil.copy2(FIXTURES / "pcb.xml", board)
+    service = _service(tmp_path)
+    plan = _make_value_plan(service, board, plan_type="autorouter_ses_import")
+    engine = service._semantic_engine_service
+    original = engine._run_semantic_operations
+
+    def change_document(*args, **kwargs):
+        board.write_bytes(board.read_bytes() + b"\n")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(engine, "_run_semantic_operations", change_document)
+    with pytest.raises(Sha256MismatchError):
+        service.apply_plan(plan.plan_id)
+    assert service.transactions.list() == []

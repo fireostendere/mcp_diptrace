@@ -96,3 +96,48 @@ def test_plan_add_wire_refuses_path_outside_allowed_roots(client, tmp_path):
     outside = tmp_path / "outside.xml"
     shutil.copy(Path(__file__).parent / "fixtures/schematic.xml", outside)
     assert call(**(_arguments() | {"path": str(outside)}))["ok"] is False
+
+
+def test_wire_to_wire_planning_uses_one_xml_tree_on_cache_hits(client):
+    from diptrace_mcp.adapters import build_snapshot
+    from diptrace_mcp.xml_document import DipTraceDocument
+
+    workspace, _, call = client
+    path = workspace / "schematic.xml"
+    wire = (
+        '<Wires><Wire Id="0" Sheet="0"><Points><Point X="60" Y="40"/>'
+        '<Point X="60" Y="50"/></Points></Wire></Wires>'
+    )
+    path.write_text(path.read_text().replace("<Wires />", wire, 1))
+    original = path.read_bytes()
+    snapshot = build_snapshot(DipTraceDocument.from_bytes(path, original))
+    wire_id = snapshot.schematic.wires[0].stable_id
+    args = _arguments() | {
+        "points": [{"x": 60, "y": 50}, {"x": 70, "y": 50}],
+        "start": {"type": "Wire", "wire_id": wire_id},
+    }
+    first = call(**args)
+    assert first["ok"] and first["result"]["accept_route"]
+    assert call(**args) == first
+    assert not call(**(args | {"net": "SIGNAL"}))["ok"]
+    assert path.read_bytes() == original
+
+
+def test_planner_and_transaction_both_refuse_cross_sheet_pins(client):
+    from diptrace_mcp.errors import EditError
+    from diptrace_mcp.service import DipTraceService
+
+    workspace, _, call = client
+    path = workspace / "schematic.xml"
+    xml = path.read_text().replace("</Sheets>", "<Sheet><Id>1</Id></Sheet></Sheets>")
+    path.write_text(xml.replace('Sheet="0"', 'Sheet="1"', 1))
+    original = path.read_bytes()
+    args = _arguments() | {"start": {"type": "Pin", "refdes": "R1", "pin": 0}}
+    assert not call(**args)["ok"]
+    editing = DipTraceService(Settings(
+        workspace=workspace, allowed_roots=(workspace,), state_dir=workspace.parent / "edit"
+    ))
+    with pytest.raises(EditError, match="requested sheet"):
+        editing.add_wire(**args)
+    assert editing.transactions.list() == []
+    assert path.read_bytes() == original

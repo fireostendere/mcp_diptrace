@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from ..adapters import build_snapshot
-from ..capability_model import MAX_TRANSACTION_OPERATIONS
 from ..domain import (
     _HIGH_TRUST_LEVELS,
     DocumentProvenance,
@@ -24,8 +23,8 @@ from ..errors import (
     TransactionConflictError,
 )
 from ..evidence_status import component_angle_evidence_warnings
-from ..operations import SemanticOperation, parse_semantic_operations
-from ..semantic_compiler import SemanticApplyResult, apply_semantic_operations
+from ..operations import parse_semantic_operations
+from ..semantic_compiler import SemanticApplyResult
 from ..services.context import (
     DocumentGateway,
     ServiceContext,
@@ -40,23 +39,19 @@ from ..transactions import (
     tx_preview_resources,
     tx_summary_resources,
 )
-from ..write_limits import require_write_impact, write_impact
 from ..xml_document import (
     DipTraceDocument,
     sha256_bytes,
+)
+from .semantic_engine import (
+    _apply_bounded_semantic_operations,
+    _require_transaction_capacity,
+    _review_semantic_operations,
 )
 
 TRANSACTION_CHANGED_ID_PREVIEW_LIMIT = 500
 TRANSACTION_MESSAGE_PREVIEW_LIMIT = 100
 TRANSACTION_MESSAGE_CHARACTER_LIMIT = 1_000
-
-
-class PreviewSemanticOperations(Protocol):
-    def __call__(
-        self,
-        document: DipTraceDocument,
-        operations: list[SemanticOperation],
-    ) -> dict[str, Any]: ...
 
 
 class RequireCurrentTargetSha256(Protocol):
@@ -168,37 +163,6 @@ def transaction_response_summary(record: TransactionRecord) -> dict[str, Any]:
     }
 
 
-def _require_transaction_capacity(operation_count: int) -> None:
-    if operation_count > MAX_TRANSACTION_OPERATIONS:
-        raise EditError(
-            "Transaction would exceed "
-            f"{MAX_TRANSACTION_OPERATIONS} operations limit ({operation_count} staged)"
-        )
-
-
-def _apply_bounded_semantic_operations(
-    document: DipTraceDocument,
-    operations: list[SemanticOperation],
-    *,
-    live_session: bool = False,
-) -> SemanticApplyResult:
-    """Compile a semantic write and enforce the independent object cap."""
-
-    result = apply_semantic_operations(
-        document,
-        operations,
-        live_session=live_session,
-    )
-    impact = write_impact(
-        document,
-        result.document,
-        compiler_changed_ids=result.changed_ids,
-    )
-    require_write_impact(impact, operation="semantic write")
-    result.changed_ids = list(impact.changed_ids)
-    return result
-
-
 class TransactionService:
     """Implementation for guarded transaction lifecycle operations."""
 
@@ -208,7 +172,6 @@ class TransactionService:
         gateway: DocumentGateway,
         transaction_store: TransactionStore,
         session_store: SessionStore,
-        preview_semantic_operations: PreviewSemanticOperations,
         require_current_target_sha256: RequireCurrentTargetSha256,
         atomic_write_bytes: AtomicWriteBytes,
         invalidate_document_trust_after_write: InvalidateDocumentTrust,
@@ -219,7 +182,6 @@ class TransactionService:
         self.gateway = gateway
         self.transaction_store = transaction_store
         self.session_store = session_store
-        self.preview_semantic_operations = preview_semantic_operations
         self.require_current_target_sha256 = require_current_target_sha256
         self.atomic_write_bytes = atomic_write_bytes
         self.invalidate_document_trust_after_write = invalidate_document_trust_after_write
@@ -464,7 +426,18 @@ class TransactionService:
             "resources": [],
         }
 
-    def preview_transaction(self, txid: str) -> dict[str, Any]:
+    def _preview_prepared(
+        self, staged: TransactionRecord, applied: SemanticApplyResult
+    ) -> dict[str, Any]:
+        """Reuse only the bounded compilation performed in this staging call."""
+        return self.preview_transaction(staged.txid, _prepared=(staged, applied))
+
+    def preview_transaction(
+        self,
+        txid: str,
+        *,
+        _prepared: tuple[TransactionRecord, SemanticApplyResult] | None = None,
+    ) -> dict[str, Any]:
         self.context.policy.require_write(dry_run=True, operation="preview_transaction")
         record = self.transaction_store.read(txid)
         if record.status not in {"staged", "validated"}:
@@ -476,7 +449,16 @@ class TransactionService:
             raise TransactionConflictError("Transaction contains no operations", txid=txid)
         source = self._load_snapshot_record(record)
         operations = parse_semantic_operations(record.operations)
-        preview = self.preview_semantic_operations(source, operations)
+        if _prepared is None:
+            applied = _apply_bounded_semantic_operations(source, operations)
+        else:
+            staged, applied = _prepared
+            if staged != record or applied.validation["before_sha256"] != source.sha256:
+                raise TransactionConflictError("Transaction changed during staging", txid=txid)
+            # Keep the same document identity on both sides of the stored preview.
+            if applied.document.path != source.path:
+                applied.document = DipTraceDocument.from_bytes(source.path, applied.raw_bytes)
+        preview = _review_semantic_operations(source, operations, applied, render=True)
         preview_resources = tx_preview_resources(txid)
         response_resources = [
             *tx_summary_resources(txid)[:2],
@@ -572,14 +554,15 @@ class TransactionService:
                 "expected_sha256 is required when committing a transaction",
                 txid=txid,
             )
-        source = self._load_snapshot_record(record)
-        operations = parse_semantic_operations(record.operations)
-        preview = self.preview_semantic_operations(source, operations)
         target_path = self._transaction_target_path(record)
         current = DipTraceDocument.load(target_path, self.context.settings.max_document_bytes)
         current_sha256 = current.sha256
         expected = record.expected_sha256 or record.source_sha256
-        if expected_sha256 != expected or current_sha256 != expected:
+        if (
+            expected_sha256 != expected
+            or current_sha256 != expected
+            or record.source_sha256 != expected
+        ):
             raise Sha256MismatchError(
                 "Commit refused: SHA-256 confirmation or current document mismatch",
                 details={
@@ -605,12 +588,28 @@ class TransactionService:
                     _live_session_id=session_id,
                     _live_guard=live_guard,
                 )
+        # Re-authenticate persisted inputs and recompile under the live guard. Never
+        # reuse an earlier call's result, nor compile again after checking these bytes.
+        self._load_snapshot_record(record)
+        operations = parse_semantic_operations(record.operations)
+        _require_transaction_capacity(len(operations))
         is_live = session_id is not None
         applied = _apply_bounded_semantic_operations(
             current,
             operations,
             live_session=is_live,
         )
+        review = _review_semantic_operations(current, operations, applied, render=False)
+        preview_sha256 = record.validation_after_preview.get("sha256")
+        if applied.document.sha256 != preview_sha256:
+            raise TransactionConflictError(
+                "Compiled output differs from the validated preview; preview again",
+                details={
+                    "preview_sha256": preview_sha256,
+                    "compiled_sha256": applied.document.sha256,
+                },
+                txid=txid,
+            )
         self.require_current_target_sha256(target_path, expected)
         source_bytes = current.raw_bytes
         backup = self.transaction_store.store_backup(txid, source_bytes)
@@ -785,7 +784,7 @@ class TransactionService:
             target_path, committed_sha256, operation_name="mcp_transaction_commit"
         )
         warnings, warning_metadata = _bounded_messages(applied.warnings)
-        limitations, limitation_metadata = _bounded_messages(preview["limitations"])
+        limitations, limitation_metadata = _bounded_messages(review["limitations"])
         angle_evidence_warnings = (
             component_angle_evidence_warnings()
             if any(operation.kind == "rotate_components" for operation in operations)
