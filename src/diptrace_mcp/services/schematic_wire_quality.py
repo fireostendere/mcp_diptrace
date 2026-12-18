@@ -9,7 +9,10 @@ from ..adapters import DocumentSnapshot
 from ..errors import EditError
 from ..geometry import BBox, Point, Transform, to_mm
 from ..operations import AddWireOperation, WireEndpoint
-from ..schematic_pin_geometry import resolve_document_schematic_pin_geometry
+from ..schematic_pin_geometry import (
+    SchematicPinGeometryResolution,
+    resolve_document_schematic_pin_geometry,
+)
 from ..xml_document import DipTraceDocument
 
 if TYPE_CHECKING:
@@ -761,20 +764,11 @@ def _route(
     return _simplify_points([nodes[key] for key in keys])
 
 
-def schematic_wire_pin_escape_satisfied(
-    document: DipTraceDocument,
+def _pin_escape_requirements(
     snapshot: DocumentSnapshot,
     operation: AddWireOperation,
-) -> bool:
-    """Report whether the operation's points satisfy derivable pin-escape rules.
-
-    Planners use this to keep escape-violating candidates out of accepted
-    routes without raising, mirroring the hard check ``clean_schematic_wire_
-    operation`` enforces for applied operations.
-    """
-    if snapshot.schematic is None or len(operation.points) < 2:
-        return True
-    pin_resolution = resolve_document_schematic_pin_geometry(document)
+    pin_resolution: SchematicPinGeometryResolution,
+) -> tuple[tuple[str, int] | None, tuple[str, int] | None, bool]:
     pin_orientations = {
         (pin.part_id, pin.pin_index): getattr(pin, "absolute_orientation_deg", None)
         for pin in pin_resolution.pins
@@ -790,6 +784,33 @@ def schematic_wire_pin_escape_satisfied(
         pin_orientations.get(end_key) if end_key is not None else None,
         outward=False,
     )
+    cardinal = not (
+        (start_key in pin_orientations and required_start is None)
+        or (end_key in pin_orientations and required_end is None)
+    )
+    return required_start, required_end, cardinal
+
+
+def schematic_wire_pin_escape_satisfied(
+    document: DipTraceDocument,
+    snapshot: DocumentSnapshot,
+    operation: AddWireOperation,
+    *,
+    pin_resolution: SchematicPinGeometryResolution | None = None,
+) -> bool:
+    """Report whether the operation's points satisfy derivable pin-escape rules.
+
+    Planners use this to keep escape-violating candidates out of accepted
+    routes without raising, mirroring the hard check ``clean_schematic_wire_
+    operation`` enforces for applied operations.
+    """
+    if snapshot.schematic is None or len(operation.points) < 2:
+        return True
+    required_start, required_end, cardinal = _pin_escape_requirements(
+        snapshot, operation, pin_resolution or resolve_document_schematic_pin_geometry(document)
+    )
+    if not cardinal:
+        return False
     points = [Point(item.x, item.y) for item in operation.points]
     return _matches_required_pin_escape(operation, points, required_start, required_end)
 
@@ -801,6 +822,7 @@ def clean_schematic_wire_operation(
     *,
     part_deltas: dict[str, Point] | None = None,
     enforce_pin_escape: bool = True,
+    pin_resolution: SchematicPinGeometryResolution | None = None,
 ) -> AddWireOperation:
     """Route a problematic authored wire around schematic visual obstacles.
 
@@ -826,7 +848,7 @@ def clean_schematic_wire_operation(
     supplied = _simplify_points([Point(item.x, item.y) for item in operation.points])
     if len(supplied) < 2:
         raise EditError("Schematic wire needs two distinct points", code="geometry_invalid")
-    pin_resolution = resolve_document_schematic_pin_geometry(document)
+    pin_resolution = pin_resolution or resolve_document_schematic_pin_geometry(document)
     pin_anchors = {
         (pin.part_id, pin.pin_index): Point(**pin.absolute_position)
         for pin in pin_resolution.pins
@@ -844,25 +866,10 @@ def clean_schematic_wire_operation(
             )
             for key, anchor in pin_anchors.items()
         }
-    pin_orientations = {
-        (pin.part_id, pin.pin_index): getattr(pin, "absolute_orientation_deg", None)
-        for pin in pin_resolution.pins
-        if getattr(pin, "absolute_orientation_deg", None) is not None
-    }
-    start_key = _pin_endpoint_key(snapshot, operation.start)
-    end_key = _pin_endpoint_key(snapshot, operation.end)
-    required_start = _orientation_escape(
-        pin_orientations.get(start_key) if start_key is not None else None,
-        outward=True,
+    required_start, required_end, cardinal = _pin_escape_requirements(
+        snapshot, operation, pin_resolution
     )
-    required_end = _orientation_escape(
-        pin_orientations.get(end_key) if end_key is not None else None,
-        outward=False,
-    )
-    if enforce_pin_escape and (
-        (start_key in pin_orientations and required_start is None)
-        or (end_key in pin_orientations and required_end is None)
-    ):
+    if enforce_pin_escape and not cardinal:
         raise EditError(
             "Orthogonal routing requires cardinal resolved pin orientations",
             code="geometry_invalid",

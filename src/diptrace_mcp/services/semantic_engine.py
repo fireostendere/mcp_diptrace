@@ -7,6 +7,8 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from ..adapters import build_snapshot
+from ..capability_model import MAX_TRANSACTION_OPERATIONS
+from ..domain import TransactionRecord
 from ..errors import (
     ConfirmationRequiredError,
     ConnectivityRegressionError,
@@ -25,17 +27,15 @@ from ..operations import (
 )
 from ..preview import render_preview_json, render_preview_svg
 from ..review import run_checks
+from ..semantic_compiler import SemanticApplyResult, apply_semantic_operations
 from ..services.context import DocumentGateway, ServiceContext
-from ..services.transactions import (
-    _apply_bounded_semantic_operations,
-    _require_transaction_capacity,
-)
 from ..transactions import (
     TransactionStore,
 )
+from ..write_limits import require_write_impact, write_impact
 from ..xml_document import DipTraceDocument, unified_xml_diff_preview
 
-PreviewTransaction = Callable[[str], dict[str, Any]]
+PreviewTransaction = Callable[[TransactionRecord, SemanticApplyResult], dict[str, Any]]
 
 
 class CommitTransaction(Protocol):
@@ -113,7 +113,7 @@ class SemanticEngineService:
                         "current_sha256": snapshot.info.sha256,
                     },
                 )
-            _apply_bounded_semantic_operations(
+            applied = _apply_bounded_semantic_operations(
                 document,
                 list(operations),
                 live_session=target.is_live,
@@ -127,7 +127,7 @@ class SemanticEngineService:
             )
             txid = tx_record.txid
             self.transaction_store.store_snapshot(txid, document.raw_bytes)
-            self.transaction_store.update(
+            staged = self.transaction_store.update(
                 txid,
                 status="staged",
                 operations=incoming_operations,
@@ -152,6 +152,15 @@ class SemanticEngineService:
                         },
                         txid=txid,
                     )
+            if expected_sha256 is not None and expected_sha256 != existing.source_sha256:
+                raise Sha256MismatchError(
+                    "Transaction snapshot does not match the requested revision",
+                    details={
+                        "expected_sha256": expected_sha256,
+                        "transaction_sha256": existing.source_sha256,
+                    },
+                    txid=txid,
+                )
             if not dry_run and existing.operations != incoming_operations:
                 # A commit applies exactly what was previewed; staging more is a dry run.
                 raise TransactionConflictError(
@@ -159,6 +168,9 @@ class SemanticEngineService:
                     "dry_run=true or commit with commit_transaction",
                     txid=txid,
                 )
+            if not dry_run and existing.status == "validated":
+                # Never overwrite the reviewed digest on the way to commit.
+                return self.commit_transaction(txid, expected_sha256=expected_sha256)
             combined_operations = (
                 [*existing.operations, *incoming_operations]
                 if existing.operations != incoming_operations
@@ -166,13 +178,14 @@ class SemanticEngineService:
             )
             _require_transaction_capacity(len(combined_operations))
             source = self.load_snapshot_record(existing)
-            _apply_bounded_semantic_operations(
+            applied = _apply_bounded_semantic_operations(
                 source,
                 parse_semantic_operations(combined_operations),
                 live_session=(self.session_id_from_working(Path(existing.target_path)) is not None),
             )
+            staged = existing
             if existing.operations != incoming_operations:
-                self.transaction_store.update(
+                staged = self.transaction_store.update(
                     txid,
                     status="staged",
                     operations=combined_operations,
@@ -185,7 +198,7 @@ class SemanticEngineService:
                     preview_resources=[],
                     preview_metadata={},
                 )
-        preview = self.preview_transaction(txid)
+        preview = self.preview_transaction(staged, applied)
         if dry_run:
             return preview
         return self.commit_transaction(
@@ -198,117 +211,162 @@ class SemanticEngineService:
         document: DipTraceDocument,
         operations: list[SemanticOperation],
     ) -> dict[str, Any]:
-        before = build_snapshot(document)
         result = _apply_bounded_semantic_operations(document, operations)
-        after = build_snapshot(result.document)
-        before_findings, _, _, _ = run_checks(before)
-        after_findings, _, _, _ = run_checks(after)
-        accepted = {
-            frozenset(pair)
-            for operation in operations
-            if isinstance(operation, ApplyTraceEditsOperation)
-            for pair in operation.accept_overlaps
-        }
-        if accepted and after.board is not None:  # named overlaps are the caller's decision
-            label = {
-                item.stable_id: item.label
-                for item in [*after.board.components, *after.board.testpoints]
-            }
-            after_findings = [
-                finding
-                for finding in after_findings
-                if finding.check_id != "pcb.component_overlap"
-                or frozenset(label.get(item, "") for item in finding.object_ids) not in accepted
-            ]
-        accepted_checks = {  # left out on both sides: another check's new error must still show
-            check
-            for operation in operations
-            if isinstance(operation, MergeNetsOperation)
-            for check in operation.accept_checks
-        }
-        before_errors: dict[str, int] = {}
-        after_errors: dict[str, int] = {}
-        for finding in before_findings:
-            if finding.severity == "error" and finding.check_id not in accepted_checks:
-                before_errors[finding.category] = before_errors.get(finding.category, 0) + 1
-        for finding in after_findings:
-            if finding.severity == "error" and finding.check_id not in accepted_checks:
-                after_errors[finding.category] = after_errors.get(finding.category, 0) + 1
-        allow_connectivity_regression = any(
-            (
-                isinstance(operation, (DeleteTraceOperation, ApplyTraceEditsOperation))
-                and operation.allow_connectivity_regression
-            )
-            or isinstance(operation, SyncSchematicToPcbOperation)
-            for operation in operations
+        return _review_semantic_operations(document, operations, result, render=True)
+
+
+def _require_transaction_capacity(operation_count: int) -> None:
+    if operation_count > MAX_TRANSACTION_OPERATIONS:
+        raise EditError(
+            "Transaction would exceed "
+            f"{MAX_TRANSACTION_OPERATIONS} operations limit ({operation_count} staged)"
         )
-        if (
-            after_errors.get("connectivity", 0) > before_errors.get("connectivity", 0)
-            and not allow_connectivity_regression
-        ):
-            raise ConnectivityRegressionError(
-                "Semantic preview introduces new connectivity errors",
-                details={"before": before_errors, "after": after_errors},
-                object_ids=result.changed_ids,
-            )
-        non_connectivity_categories = (set(before_errors) | set(after_errors)) - {"connectivity"}
-        if any(isinstance(operation, SyncSchematicToPcbOperation) for operation in operations):
-            # A synchronization brings parts that are not placed yet: they overlap or lie
-            # off the board until the placement that follows it.
-            non_connectivity_categories -= {"placement"}
-        regressions = {
-            category: {
-                "before": before_errors.get(category, 0),
-                "after": after_errors.get(category, 0),
-            }
-            for category in sorted(non_connectivity_categories)
-            if after_errors.get(category, 0) > before_errors.get(category, 0)
+
+
+def _apply_bounded_semantic_operations(
+    document: DipTraceDocument,
+    operations: list[SemanticOperation],
+    *,
+    live_session: bool = False,
+) -> SemanticApplyResult:
+    """Compile a semantic write and enforce the independent object cap."""
+
+    result = apply_semantic_operations(
+        document,
+        operations,
+        live_session=live_session,
+    )
+    impact = write_impact(
+        document,
+        result.document,
+        compiler_changed_ids=result.changed_ids,
+    )
+    require_write_impact(impact, operation="semantic write")
+    result.changed_ids = list(impact.changed_ids)
+    return result
+
+
+def _review_semantic_operations(
+    document: DipTraceDocument,
+    operations: list[SemanticOperation],
+    result: SemanticApplyResult,
+    *,
+    render: bool,
+) -> dict[str, Any]:
+    """Always review the compiled XML; only a preview needs SVG, JSON and a diff."""
+    before = build_snapshot(document)
+    after = build_snapshot(result.document)
+    before_findings, _, _, _ = run_checks(before)
+    after_findings, _, _, _ = run_checks(after)
+    accepted = {
+        frozenset(pair)
+        for operation in operations
+        if isinstance(operation, ApplyTraceEditsOperation)
+        for pair in operation.accept_overlaps
+    }
+    if accepted and after.board is not None:  # named overlaps are the caller's decision
+        label = {
+            item.stable_id: item.label
+            for item in [*after.board.components, *after.board.testpoints]
         }
-        if regressions:
-            raise DrcRegressionError(
-                "Semantic preview introduces new deterministic review errors",
-                details={
-                    "regressions": regressions,
-                    # the errors of those categories as they stand after the change: a count
-                    # alone leaves the caller nothing to fix
-                    "errors_after": [
-                        {"check_id": finding.check_id, "message": finding.explanation}
-                        for finding in after_findings
-                        if finding.severity == "error" and finding.category in regressions
-                    ][:40],
-                },
-                object_ids=result.changed_ids,
-            )
-        svg = render_preview_svg(before, after, result.changed_ids)
-        preview_json = render_preview_json(before, after, result.changed_ids)
-        preview_json["review_validation"] = {
-            "errors_before": before_errors,
-            "errors_after": after_errors,
-            "allow_connectivity_regression": allow_connectivity_regression,
-        }
-        diff, diff_metadata = unified_xml_diff_preview(
-            before.document.raw_bytes,
-            result.raw_bytes,
+        after_findings = [
+            finding
+            for finding in after_findings
+            if finding.check_id != "pcb.component_overlap"
+            or frozenset(label.get(item, "") for item in finding.object_ids) not in accepted
+        ]
+    accepted_checks = {  # left out on both sides: another check's new error must still show
+        check
+        for operation in operations
+        if isinstance(operation, MergeNetsOperation)
+        for check in operation.accept_checks
+    }
+    before_errors: dict[str, int] = {}
+    after_errors: dict[str, int] = {}
+    for finding in before_findings:
+        if finding.severity == "error" and finding.check_id not in accepted_checks:
+            before_errors[finding.category] = before_errors.get(finding.category, 0) + 1
+    for finding in after_findings:
+        if finding.severity == "error" and finding.check_id not in accepted_checks:
+            after_errors[finding.category] = after_errors.get(finding.category, 0) + 1
+    allow_connectivity_regression = any(
+        (
+            isinstance(operation, (DeleteTraceOperation, ApplyTraceEditsOperation))
+            and operation.allow_connectivity_regression
         )
-        return {
-            "svg": svg,
-            "json": preview_json,
-            "diff": diff,
-            "diff_metadata": diff_metadata,
-            "patch_count": result.patch_count,
-            "changed_ids": result.changed_ids,
-            "validation_before": {
-                **before.info.model_dump(),
-                "review_errors": before_errors,
-            },
-            "validation_after_preview": {
-                **after.info.model_dump(),
-                "review_errors": after_errors,
-            },
-            "warnings": result.warnings,
-            "limitations": (
-                ["geometry for components without footprint dimensions is estimated"]
-                if before.info.kind == "pcb"
-                else []
-            ),
+        or isinstance(operation, SyncSchematicToPcbOperation)
+        for operation in operations
+    )
+    if (
+        after_errors.get("connectivity", 0) > before_errors.get("connectivity", 0)
+        and not allow_connectivity_regression
+    ):
+        raise ConnectivityRegressionError(
+            "Semantic preview introduces new connectivity errors",
+            details={"before": before_errors, "after": after_errors},
+            object_ids=result.changed_ids,
+        )
+    non_connectivity_categories = (set(before_errors) | set(after_errors)) - {"connectivity"}
+    if any(isinstance(operation, SyncSchematicToPcbOperation) for operation in operations):
+        # A synchronization brings parts that are not placed yet: they overlap or lie
+        # off the board until the placement that follows it.
+        non_connectivity_categories -= {"placement"}
+    regressions = {
+        category: {
+            "before": before_errors.get(category, 0),
+            "after": after_errors.get(category, 0),
         }
+        for category in sorted(non_connectivity_categories)
+        if after_errors.get(category, 0) > before_errors.get(category, 0)
+    }
+    if regressions:
+        raise DrcRegressionError(
+            "Semantic preview introduces new deterministic review errors",
+            details={
+                "regressions": regressions,
+                # the errors of those categories as they stand after the change: a count
+                # alone leaves the caller nothing to fix
+                "errors_after": [
+                    {"check_id": finding.check_id, "message": finding.explanation}
+                    for finding in after_findings
+                    if finding.severity == "error" and finding.category in regressions
+                ][:40],
+            },
+            object_ids=result.changed_ids,
+        )
+    limitations = (
+        ["geometry for components without footprint dimensions is estimated"]
+        if before.info.kind == "pcb"
+        else []
+    )
+    if not render:
+        return {"limitations": limitations}
+    svg = render_preview_svg(before, after, result.changed_ids)
+    preview_json = render_preview_json(before, after, result.changed_ids)
+    preview_json["review_validation"] = {
+        "errors_before": before_errors,
+        "errors_after": after_errors,
+        "allow_connectivity_regression": allow_connectivity_regression,
+    }
+    diff, diff_metadata = unified_xml_diff_preview(
+        before.document.raw_bytes,
+        result.raw_bytes,
+    )
+    return {
+        "svg": svg,
+        "json": preview_json,
+        "diff": diff,
+        "diff_metadata": diff_metadata,
+        "patch_count": result.patch_count,
+        "changed_ids": result.changed_ids,
+        "validation_before": {
+            **before.info.model_dump(),
+            "review_errors": before_errors,
+        },
+        "validation_after_preview": {
+            **after.info.model_dump(),
+            "review_errors": after_errors,
+        },
+        "warnings": result.warnings,
+        "limitations": limitations,
+    }

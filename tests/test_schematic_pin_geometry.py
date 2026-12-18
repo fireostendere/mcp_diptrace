@@ -339,3 +339,28 @@ def test_external_library_fallback_requires_explicit_opt_in() -> None:
     assert resolution.library_source == "external_fallback"
     assert len([pin for pin in resolution.pins if pin.refdes == "R1"]) == 2
     assert any("external Component Library fallback" in item for item in resolution.warnings)
+
+
+def test_planner_resolves_once_and_refuses_a_non_cardinal_pin(monkeypatch) -> None:
+    from unittest.mock import Mock
+
+    from diptrace_mcp import schematic_wire_planner
+    from diptrace_mcp.services import schematic_wire_quality
+
+    document = _schematic_document_with_embedded_library()
+    part = document.container.find("./Components/Part[@Id='0']")
+    assert part is not None
+    part.set("Angle", str(math.pi / 4.0))
+    operation = AddWireOperation(
+        net="VCC",
+        points=[{"x": 9.0, "y": 20.0}, {"x": 5.0, "y": 20.0}],
+        start={"type": "Pin", "refdes": "R1", "pin": 0},
+        end={"type": "Free"},
+    )
+    resolve = Mock(wraps=resolve_document_schematic_pin_geometry)
+    for module in (schematic_wire_quality, schematic_wire_planner):
+        monkeypatch.setattr(module, "resolve_document_schematic_pin_geometry", resolve)
+    plan = plan_schematic_wire_candidate(document, build_snapshot(document), operation)
+    resolve.assert_called_once_with(document)
+    assert not plan.accept_route and plan.placement_feedback.required
+    assert plan.placement_feedback.kind != "none"

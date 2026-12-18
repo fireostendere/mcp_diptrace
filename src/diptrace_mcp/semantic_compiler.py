@@ -3194,6 +3194,7 @@ def _wire_endpoint_attributes(
     document: DipTraceDocument,
     snapshot: DocumentSnapshot,
     net_element: ET.Element,
+    sheet: int,
 ) -> dict[str, str]:
     attributes = {
         f"Connected{index_suffix}": endpoint.type,
@@ -3207,6 +3208,8 @@ def _wire_endpoint_attributes(
         record, part_element = _resolve_part(
             snapshot, refdes=endpoint.refdes, part_id=endpoint.part_id
         )
+        if part_element.get("Sheet", "0") != str(sheet):
+            raise EditError("Wire endpoints must belong to the requested sheet")
         part_pins = part_element.findall("./Pins/Pin")
         assert endpoint.pin is not None
         if endpoint.pin >= len(part_pins):
@@ -3234,6 +3237,8 @@ def _wire_endpoint_attributes(
             object_ids=[endpoint.wire_id],
         )
     wire_element = _resolved_element(snapshot, target)
+    if wire_element.get("Sheet", "0") != str(sheet):
+        raise EditError("Wire endpoints must belong to the requested sheet")
     if _net_of_wire(document, wire_element) is not net_element:
         raise EditError(
             "A wire endpoint can only reference a wire of the same net",
@@ -3272,8 +3277,12 @@ def _apply_add_wire(
     attributes = {
         "Id": wire_id,
         "Sheet": str(operation.sheet),
-        **_wire_endpoint_attributes(1, operation.start, document, snapshot, net_element),
-        **_wire_endpoint_attributes(2, operation.end, document, snapshot, net_element),
+        **_wire_endpoint_attributes(
+            1, operation.start, document, snapshot, net_element, operation.sheet
+        ),
+        **_wire_endpoint_attributes(
+            2, operation.end, document, snapshot, net_element, operation.sheet
+        ),
         "HiddenPower": "Y" if operation.hidden_power else "N",
         "CanUnhide": "N",
         "Arrows": "None",
