@@ -5,6 +5,7 @@ Each function is self-contained and takes explicit paths + parameters.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import re
@@ -39,17 +40,18 @@ def lcsc_fetch(mpn_or_code: str, output_dir: str) -> dict[str, Any]:
     else:
         code = query
 
-    # EasyEDA's product endpoint returns the combined document (symbol + packageDetail) by LCSC code;
+    # EasyEDA's product endpoint returns the combined document (symbol + packageDetail)
+    # by LCSC code;
     # the lcsc.com product page no longer lists component uuids.
     payload = None
-    try:
-        payload = json.loads(_curl(f"https://easyeda.com/api/products/{code}/components?version=6.4.19.5", browser=False))
-    except json.JSONDecodeError:
-        pass
+    url = f"https://easyeda.com/api/products/{code}/components?version=6.4.19.5"
+    with contextlib.suppress(json.JSONDecodeError):
+        payload = json.loads(_curl(url, browser=False))
     if not ((payload or {}).get("result") or {}).get("packageDetail"):
         raise ValueError(f"{code}: no combined EasyEDA document found")
 
-    pdf_m = None  # the datasheet is a convenience: a blocked product page must not lose the footprint
+    # the datasheet is a convenience: a blocked product page must not lose the footprint
+    pdf_m = None
     try:
         html = _curl(f"https://www.lcsc.com/product-detail/{code}.html")
         pdf_m = re.search(r'"pdfUrl":"(https://datasheet\.lcsc\.com/[^"]+)"', html)
@@ -139,7 +141,8 @@ def easyeda_pattern_library(json_paths: list[str], output_path: str) -> dict[str
     PatternStyle is the LCSC code, so a component mapping can name it.
     """
     library = ET.Element(
-        "Library", {"Type": "DipTrace-PatternLibrary", "Name": "LCSC", "Version": "5.3.0.3", "Units": "mm"}
+        "Library",
+        {"Type": "DipTrace-PatternLibrary", "Name": "LCSC", "Version": "5.3.0.3", "Units": "mm"},
     )
     styles_el = ET.SubElement(library, "PadStyles")
     patterns_el = ET.SubElement(library, "Patterns")
@@ -172,20 +175,28 @@ def easyeda_pattern_library(json_paths: list[str], output_path: str) -> dict[str
         for shape in package["dataStr"]["shape"]:
             f = shape.split("~")
             if f[0] == "PAD":
-                kind, x, y, w, h, hole, rot = f[1], float(f[2]), float(f[3]), float(f[4]), float(f[5]), float(f[9] or 0), float(f[11] or 0)
+                kind, x, y, w, h = f[1], float(f[2]), float(f[3]), float(f[4]), float(f[5])
+                hole, rot = float(f[9] or 0), float(f[11] or 0)
                 slot = float(f[13] or 0) if len(f) > 13 else 0.0
                 if slot:
                     raise DocumentError(f"{code}: pad {f[8]} has a slotted hole; not converted")
-                if kind == "POLYGON":  # an exposed pad drawn as a polygon: only a plain box is taken
+                # an exposed pad drawn as a polygon: only a plain box is taken
+                if kind == "POLYGON":
                     pts = [float(v) for v in f[10].split()]
                     xs, ys = pts[0::2], pts[1::2]
-                    corners = {(round(px, 3), round(py, 3)) for px, py in zip(xs, ys)}
-                    box = {(round(a, 3), round(b, 3)) for a in (min(xs), max(xs)) for b in (min(ys), max(ys))}
+                    corners = {(round(px, 3), round(py, 3)) for px, py in zip(xs, ys, strict=True)}
+                    box = {
+                        (round(a, 3), round(b, 3))
+                        for a in (min(xs), max(xs))
+                        for b in (min(ys), max(ys))
+                    }
                     if corners != box:
                         raise DocumentError(f"{code}: pad {f[8]} is a free polygon; not converted")
                     kind, w, h, rot = "RECT", max(xs) - min(xs), max(ys) - min(ys), 0.0
                 if rot % 90:
-                    raise DocumentError(f"{code}: pad {f[8]} is turned {rot} degrees; not converted")
+                    raise DocumentError(
+                        f"{code}: pad {f[8]} is turned {rot} degrees; not converted"
+                    )
                 if rot % 180:
                     w, h = h, w
                 word = {"RECT": "Rectangle", "OVAL": "Obround", "ELLIPSE": "Ellipse"}.get(kind)
@@ -194,14 +205,16 @@ def easyeda_pattern_library(json_paths: list[str], output_path: str) -> dict[str
                 pads.append((f[8], x, y, w, h, hole * 2, word))
             elif f[0] == "TRACK" and f[2] == "3":
                 pts = [float(v) for v in f[4].split()]
-                tracks.append((float(f[1]), list(zip(pts[0::2], pts[1::2]))))
+                tracks.append((float(f[1]), list(zip(pts[0::2], pts[1::2], strict=False))))
         if not pads:
             raise DocumentError(f"{code}: the EasyEDA document has no pads")
         cx = (min(p[1] for p in pads) + max(p[1] for p in pads)) / 2
         cy = (min(p[2] for p in pads) + max(p[2] for p in pads)) / 2
         u = _EASYEDA_UNIT_MM
 
-        def at(x: float, y: float) -> tuple[float, float]:
+        def at(
+            x: float, y: float, cx: float = cx, cy: float = cy, u: float = u
+        ) -> tuple[float, float]:
             return (x - cx) * u, -(y - cy) * u
 
         width = (max(p[1] + p[3] / 2 for p in pads) - min(p[1] - p[3] / 2 for p in pads)) * u
@@ -213,7 +226,8 @@ def easyeda_pattern_library(json_paths: list[str], output_path: str) -> dict[str
              "Height": num(height), "Orientation": "0", "Type": "Free"},
         )
         ET.SubElement(pattern, "Name").text = str(package.get("title") or code)
-        ET.SubElement(pattern, "Origin", {"X": "0", "Y": "0", "Cross": "Y", "Circle": "Y", "Common": "Hide", "Courtyard": "Show"})
+        origin = {"X": "0", "Y": "0", "Cross": "Y", "Circle": "Y"}
+        ET.SubElement(pattern, "Origin", {**origin, "Common": "Hide", "Courtyard": "Show"})
         pads_el = ET.Element("Pads")
         first = ""
         for index, (number, x, y, w, h, hole, word) in enumerate(pads):
@@ -222,7 +236,8 @@ def easyeda_pattern_library(json_paths: list[str], output_path: str) -> dict[str
             px, py = at(x, y)
             pad = ET.SubElement(
                 pads_el, "Pad",
-                {"Id": str(index), "Style": style, "X": num(px), "Y": num(py), "Angle": "0", "Locked": "N", "Side": "Top"},
+                {"Id": str(index), "Style": style, "X": num(px), "Y": num(py), "Angle": "0",
+                 "Locked": "N", "Side": "Top"},
             )
             ET.SubElement(pad, "Number").text = number
         ET.SubElement(pattern, "DefPad", {"Style": first})
@@ -238,7 +253,8 @@ def easyeda_pattern_library(json_paths: list[str], output_path: str) -> dict[str
             for x, y in points:
                 px, py = at(x, y)
                 ET.SubElement(points_el, "Point", {"X": num(px), "Y": num(py)})
-        report.append({"code": code, "name": package.get("title"), "pads": len(pads), "width": round(width, 3), "height": round(height, 3)})
+        report.append({"code": code, "name": package.get("title"), "pads": len(pads),
+                       "width": round(width, 3), "height": round(height, 3)})
     ET.indent(library)
     Path(output_path).write_bytes(ET.tostring(library, encoding="utf-8", xml_declaration=True))
     return {"library": output_path, "patterns": report}

@@ -824,7 +824,8 @@ def test_exact_sync_keeping_routing_keeps_static_vias_board_net_names_and_live_t
         )
         points = ET.SubElement(trace, "Points")
         ET.SubElement(points, "Point", {"X": "10", "Y": "10", "Layer": "0"})
-        ET.SubElement(points, "Point", {"X": "12" if comp == "3" else "30", "Y": "12", "Layer": "0"})
+        x = "12" if comp == "3" else "30"
+        ET.SubElement(points, "Point", {"X": x, "Y": "12", "Layer": "0"})
     pcb = DipTraceDocument.from_bytes(
         Path("board.dip"), ET.tostring(root, encoding="utf-8", xml_declaration=True)
     )

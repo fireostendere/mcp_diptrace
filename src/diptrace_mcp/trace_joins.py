@@ -159,10 +159,13 @@ def _join(
     pads(exact=True)
     traces()
     pads(exact=False)
-    through = sum(
-        _through(document, element, centre, record, lambda at, _, c=centre, r=radius: distance(at, c) <= r)
-        for centre, radius, record in vias
-    )
+    through = 0
+    for centre, radius, record in vias:
+
+        def inside(at: Point, _: Any, c: Point = centre, r: float = radius) -> bool:
+            return distance(at, c) <= r
+
+        through += _through(document, element, centre, record, inside)
     if through:
         counts["through_via"] = through
     assert snapshot.board is not None
@@ -265,14 +268,19 @@ def _through(
                     0.0,
                     min(
                         1.0,
-                        ((centre.x - start.x) * (stop.x - start.x) + (centre.y - start.y) * (stop.y - start.y))
+                        (
+                            (centre.x - start.x) * (stop.x - start.x)
+                            + (centre.y - start.y) * (stop.y - start.y)
+                        )
                         / span,
                     ),
                 )
                 if span > MATCH**2
                 else 0.0
             )
-            closest = Point(start.x + part * (stop.x - start.x), start.y + part * (stop.y - start.y))
+            closest = Point(
+                start.x + part * (stop.x - start.x), start.y + part * (stop.y - start.y)
+            )
             if (
                 points[at].get("Arc") != "Y"
                 and (near is None or gap < near[0])

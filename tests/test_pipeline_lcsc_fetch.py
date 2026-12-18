@@ -36,13 +36,16 @@ def test_fetch_by_code_uses_product_endpoint(tmp_path, monkeypatch) -> None:
 
 
 def test_fetch_without_package_is_refused(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(pipeline, "_curl", lambda url, browser=True: json.dumps({"result": {"title": "x"}}))
+    monkeypatch.setattr(
+        pipeline, "_curl", lambda url, browser=True: json.dumps({"result": {"title": "x"}})
+    )
     with pytest.raises(ValueError, match="no combined EasyEDA document"):
         pipeline.lcsc_fetch("C12345", str(tmp_path))
 
 
 def _doc(shapes: list[str]) -> dict:
-    return {"result": {"lcsc": {"number": "C1"}, "packageDetail": {"title": "PKG", "dataStr": {"shape": shapes}}}}
+    detail = {"title": "PKG", "dataStr": {"shape": shapes}}
+    return {"result": {"lcsc": {"number": "C1"}, "packageDetail": detail}}
 
 
 def test_easyeda_footprint_becomes_a_pattern_library(tmp_path) -> None:

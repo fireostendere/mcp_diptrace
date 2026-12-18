@@ -2581,12 +2581,12 @@ def _apply_sync_schematic_to_pcb(
             patch_count += 1
             net_changed = True
         for endpoint, (endpoint_key, component_pad) in (
-            (endpoint, item)
-            for endpoint in net_spec.endpoints
+            (spec, item)
+            for spec in net_spec.endpoints
             for item in _sync_endpoints(
                 component_by_refdes,
-                endpoint.refdes,
-                endpoint.pad_number,
+                spec.refdes,
+                spec.pad_number,
                 pattern_pad_groups_by_style,
             )
         ):

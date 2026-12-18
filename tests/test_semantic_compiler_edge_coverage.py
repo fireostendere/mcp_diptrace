@@ -233,7 +233,10 @@ def test_sync_endpoint_resolution_guards() -> None:
 
 
 def test_sync_endpoints_of_a_terminal_on_several_pads() -> None:
-    """A board saved by DipTrace numbers placed pads in the pattern; "25@" is one shell on four tabs."""
+    """A board saved by DipTrace numbers placed pads in the pattern.
+
+    "25@" is one shell on four tabs.
+    """
     component = ET.Element("Component", {"Id": "7", "PatternStyle": "Conn"})
     pads = ET.SubElement(component, "Pads")
     for pad_id in ("1", "2", "3"):

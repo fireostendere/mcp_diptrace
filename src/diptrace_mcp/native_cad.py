@@ -249,7 +249,10 @@ def _drc_bitmap_status(image: Any, dialog_class: str) -> str:
 
 
 def _dialog_past_notices(app: Any, timeout: float, output: Path, *classes: str) -> Any:
-    """_dialog, acknowledging OK-only notices (DipTrace's "Flipped patterns detected") that a command shows first."""
+    """_dialog, acknowledging OK-only notices that a command shows first.
+
+    DipTrace shows "Flipped patterns detected" before some exports.
+    """
     deadline = time.monotonic() + timeout
     seen = 0
     while time.monotonic() < deadline:
@@ -257,7 +260,11 @@ def _dialog_past_notices(app: Any, timeout: float, output: Path, *classes: str) 
         if len(found) == 1:
             return found[0]
         for notice in _visible(app, "TFMyMessage"):
-            titles = {str(c["title"]).replace("&", "").strip().casefold() for c in _controls(notice) if c["visible"]}
+            titles = {
+                str(c["title"]).replace("&", "").strip().casefold()
+                for c in _controls(notice)
+                if c["visible"]
+            }
             if "ok" in titles and not titles & {"yes", "no", "cancel"}:
                 _capture(notice, output / f"export-notice-{seen}.png")
                 _dump(output / f"export-notice-{seen}.json", {"texts": _texts(notice, app)})
@@ -451,9 +458,14 @@ def _menu_owner(thread_id: int) -> int:
 def _native_export(app: Any, window: Any, output: Path, timeout: float) -> dict[str, Any]:
     import win32gui
 
-    # A notice with only OK (e.g. "Flipped patterns detected") blocks the menus; record and acknowledge it.
+    # A notice with only OK (e.g. "Flipped patterns detected") blocks the menus;
+    # record and acknowledge it.
     for index, notice in enumerate(_visible(app, "TFMyMessage")):
-        titles = {str(c["title"]).replace("&", "").strip().casefold() for c in _controls(notice) if c["visible"]}
+        titles = {
+            str(c["title"]).replace("&", "").strip().casefold()
+            for c in _controls(notice)
+            if c["visible"]
+        }
         if "ok" in titles and not titles & {"yes", "no", "cancel"}:
             _capture(notice, output / f"export-notice-{index}.png")
             _dump(output / f"export-notice-{index}.json", {"texts": _texts(notice, app)})
