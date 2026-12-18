@@ -9,11 +9,11 @@
 | Element text-content observations | 0 |
 | Project-authored omission clauses | 0 |
 | Documented parent/child relationships | 143 across 61 parents |
-| Normalized (reader produces typed field) | 72 |
+| Normalized (reader produces typed field) | 73 |
 | Written only (writer can create/modify) | 21 |
 | Mentioned only (literal, not an XML call) | 6 |
-| Passthrough (unknown XML, kept byte-for-byte) | 8 |
-| **Coverage** | **86.9%** |
+| Passthrough (unknown XML, kept byte-for-byte) | 7 |
+| **Coverage** | **87.9%** |
 
 ## Inventory Provenance
 
@@ -72,6 +72,7 @@ the current reader/writer call sites; it is not a normative DipTrace format spec
 - `Number`
 - `Offset`
 - `Pad`
+- `PadNumber`
 - `PadPoint`
 - `PadPoints`
 - `PadStyle`
@@ -145,7 +146,6 @@ the current reader/writer call sites; it is not a normative DipTrace format spec
 - `FuturePatternData`
 - `FutureStackupExtension`
 - `Note`
-- `PadNumber`
 
 ## What Passthrough Means
 
@@ -161,6 +161,7 @@ does not make undocumented children safe.
 - `semantic_compiler.py::_apply_remove_testpoints` may remove `<PadStyle>` from `<PadStyles>`; known passthrough children: none.
 - `semantic_compiler.py::_apply_remove_testpoints` may remove `<Item>` from `<Pads>`; known passthrough children: none.
 - `semantic_compiler.py::_apply_remove_testpoints` may remove `<Pattern>` from `<Patterns>`; known passthrough children: none.
+- `semantic_compiler.py::_apply_set_copper_pour_boundary` clears all children of `<Points>` (inventory children: `<Item>`, `<Point>`); known passthrough children: none.
 - `semantic_compiler.py::_apply_sync_schematic_to_pcb` may remove `<Item>` from `<Pads>`; known passthrough children: none.
 - `semantic_compiler.py::_apply_ungroup_components` may remove `<Group>` from `<Groups>`; known passthrough children: none.
 
