@@ -18,6 +18,7 @@ from ..errors import (
 from ..operations import (
     ApplyTraceEditsOperation,
     DeleteTraceOperation,
+    MergeNetsOperation,
     SemanticOperation,
     SyncSchematicToPcbOperation,
     parse_semantic_operations,
@@ -202,13 +203,36 @@ class SemanticEngineService:
         after = build_snapshot(result.document)
         before_findings, _, _, _ = run_checks(before)
         after_findings, _, _, _ = run_checks(after)
+        accepted = {
+            frozenset(pair)
+            for operation in operations
+            if isinstance(operation, ApplyTraceEditsOperation)
+            for pair in operation.accept_overlaps
+        }
+        if accepted and after.board is not None:  # named overlaps are the caller's decision
+            label = {
+                item.stable_id: item.label
+                for item in [*after.board.components, *after.board.testpoints]
+            }
+            after_findings = [
+                finding
+                for finding in after_findings
+                if finding.check_id != "pcb.component_overlap"
+                or frozenset(label.get(item, "") for item in finding.object_ids) not in accepted
+            ]
+        accepted_checks = {  # left out on both sides: another check's new error must still show
+            check
+            for operation in operations
+            if isinstance(operation, MergeNetsOperation)
+            for check in operation.accept_checks
+        }
         before_errors: dict[str, int] = {}
         after_errors: dict[str, int] = {}
         for finding in before_findings:
-            if finding.severity == "error":
+            if finding.severity == "error" and finding.check_id not in accepted_checks:
                 before_errors[finding.category] = before_errors.get(finding.category, 0) + 1
         for finding in after_findings:
-            if finding.severity == "error":
+            if finding.severity == "error" and finding.check_id not in accepted_checks:
                 after_errors[finding.category] = after_errors.get(finding.category, 0) + 1
         allow_connectivity_regression = any(
             (
@@ -228,6 +252,10 @@ class SemanticEngineService:
                 object_ids=result.changed_ids,
             )
         non_connectivity_categories = (set(before_errors) | set(after_errors)) - {"connectivity"}
+        if any(isinstance(operation, SyncSchematicToPcbOperation) for operation in operations):
+            # A synchronization brings parts that are not placed yet: they overlap or lie
+            # off the board until the placement that follows it.
+            non_connectivity_categories -= {"placement"}
         regressions = {
             category: {
                 "before": before_errors.get(category, 0),
@@ -239,7 +267,16 @@ class SemanticEngineService:
         if regressions:
             raise DrcRegressionError(
                 "Semantic preview introduces new deterministic review errors",
-                details={"regressions": regressions},
+                details={
+                    "regressions": regressions,
+                    # the errors of those categories as they stand after the change: a count
+                    # alone leaves the caller nothing to fix
+                    "errors_after": [
+                        {"check_id": finding.check_id, "message": finding.explanation}
+                        for finding in after_findings
+                        if finding.severity == "error" and finding.category in regressions
+                    ][:40],
+                },
                 object_ids=result.changed_ids,
             )
         svg = render_preview_svg(before, after, result.changed_ids)

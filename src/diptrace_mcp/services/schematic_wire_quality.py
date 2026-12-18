@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
 _EPS = 1e-9
 _ANCHOR_EPS_MM = 1e-6
+_PIN_NOISE_MM = 1e-3
 _PART_VISUAL_MARGIN_MM = 3.0
 _TEXT_MARGIN_MM = 0.6
 _WIRE_LANE_GAP_MM = 0.75
@@ -480,7 +481,11 @@ def _wire_anchor(
     if endpoint.type == "Pin" and endpoint.pin is not None and snapshot.schematic is not None:
         key = _pin_endpoint_key(snapshot, endpoint)
         if key is not None:
-            return pin_anchors.get(key, fallback)
+            anchor = pin_anchors.get(key, fallback)
+            # the file rounds a part's angle (1.5708 for a quarter turn), which puts a resolved
+            # pin some 1e-5 mm off: a caller's point that close is the pin itself
+            near = math.hypot(anchor.x - fallback.x, anchor.y - fallback.y) <= _PIN_NOISE_MM
+            return fallback if near else anchor
         return fallback
     if endpoint.type != "Wire" or endpoint.wire_id is None:
         return fallback

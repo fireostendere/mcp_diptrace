@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import math
 import os
@@ -15,8 +16,12 @@ import pytest
 
 from diptrace_mcp.adapters import build_snapshot
 from diptrace_mcp.config import Settings
-from diptrace_mcp.errors import ConnectivityRegressionError, DipTraceMcpError
-from diptrace_mcp.operations import ApplyTraceEditsOperation
+from diptrace_mcp.errors import (
+    ConnectivityRegressionError,
+    DipTraceMcpError,
+    DrcRegressionError,
+)
+from diptrace_mcp.operations import ApplyTraceEditsOperation, JoinTraceEndsOperation
 from diptrace_mcp.semantic_compiler import apply_semantic_operations
 from diptrace_mcp.service import DipTraceService
 from diptrace_mcp.xml_document import DipTraceDocument
@@ -232,8 +237,9 @@ def _branched(end: tuple[float, float], point_index: int) -> DipTraceDocument:
     branch = ET.SubElement(
         traces,
         "Trace",
+        # Object: the net's Id (A is 0), SubObject: the trace's Id, Point: its vertex
         {"Id": "1", "Connected1": "Pad", "Object1": "1", "SubObject1": "1", "Point1": "-1",
-         "Connected2": "Trace", "Object2": "0", "SubObject2": str(point_index),
+         "Connected2": "Trace", "Object2": "0", "SubObject2": "0",
          "Point2": str(point_index), "Group": "-1", "PairSeparateTrace": "-1"},
     )  # fmt: skip
     points = ET.SubElement(branch, "Points")
@@ -257,13 +263,24 @@ def test_a_trace_attached_by_point_index_is_kept_right_or_refused() -> None:
     # the T sits on a point the run passes: that run cannot be laid again
     with pytest.raises(DipTraceMcpError, match="meets the run at \\(8, 5\\)"):
         _apply_to(_branched((8, 5), 2), [STRAIGHTEN])
-    # the T sits past the run, but the run's point count changes: its index would move
-    with pytest.raises(DipTraceMcpError, match="attached to this trace by point index"):
-        _apply_to(_branched((23, 4), 5), [STRAIGHTEN])
-    # the same point count, but the T is on the run's end
+    # the T sits past the run and the run's point count changes: it names its vertex's new index
+    branch = _traces(_apply_to(_branched((23, 4), 5), [STRAIGHTEN]), "A")[1]
+    assert (branch.get("Connected2"), branch.get("SubObject2"), branch.get("Point2")) == (
+        "Trace",
+        "0",
+        "3",
+    )
+    # the T is on the run's end, which stays where it was
     lower = {**STRAIGHTEN, "new": [[8, 4], [8, 4.5], [10, 4.5], [10, 4]]}
-    with pytest.raises(DipTraceMcpError, match="attached to this trace by point index"):
-        _apply_to(_branched((10, 4), 4), [lower])
+    branch = _traces(_apply_to(_branched((10, 4), 4), [lower]), "A")[1]
+    assert (branch.get("Connected2"), branch.get("Point2")) == ("Trace", "4")
+    # a part of the trace goes: the T names the piece its vertex is in now
+    part = {"op": "remove", "net": "A", "layer": "Top",
+            "points": [[8, 4], [8, 5], [10, 5], [10, 4]]}  # fmt: skip
+    pieces = _traces(_apply_to(_branched((23, 4), 5), [part]), "A")
+    branch = next(item for item in pieces if item.get("Connected2") == "Trace")
+    named = next(item for item in pieces if item.get("Id") == branch.get("SubObject2"))
+    assert _points(named)[int(branch.get("Point2", "-1"))] == (23, 4)
     assert _points(_traces(_apply_to(_branched((23, 4), 5), [lower]), "A")[0])[3] == (10, 4.5)
     # the trace goes as a whole: the branch's end is left free
     whole = {"op": "remove", "net": "A", "layer": "Top",
@@ -382,6 +399,37 @@ def test_move_turns_a_part_about_a_point_on_either_side() -> None:
         _apply([{**MOVES[0], "ref": "R9"}])
 
 
+def test_a_move_into_another_parts_box_needs_the_pair_named(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    board = workspace / "board.dipxml"
+    board.write_bytes(_board())
+    # R5 turned upright between R3's pads: the boxes cross, no pad lies on another
+    move = {"op": "move", "ref": "R5", "dx": -10, "dy": 4, "rotate": 90, "about": [14, 10]}
+    edits = workspace / "edits.json"
+    edits.write_text(json.dumps({"schema": "makepcb.edits.v1", "edits": [move]}))
+    service = DipTraceService(
+        Settings(workspace=workspace, allowed_roots=(workspace,), state_dir=tmp_path / "state")
+    )
+    with pytest.raises(DrcRegressionError) as refused:
+        service.apply_trace_edits(str(edits), path=str(board))
+    assert set(refused.value.details["regressions"]) == {"placement"}
+    with pytest.raises(DrcRegressionError):  # another pair's name does not cover this one
+        service.apply_trace_edits(str(edits), path=str(board), accept_overlaps=[["R4", "R5"]])
+    preview = service.apply_trace_edits(str(edits), path=str(board), accept_overlaps=[["R5", "R3"]])
+    transaction = preview["transaction"]
+    assert transaction["status"] == "validated"
+    committed = service.apply_trace_edits(
+        str(edits),
+        path=str(board),
+        dry_run=False,
+        expected_sha256=transaction["source_sha256"],
+        txid=transaction["txid"],
+        accept_overlaps=[["R5", "R3"]],
+    )
+    assert committed["transaction"]["status"] == "committed"
+
+
 # makePCB is a separate tool; the server never imports it. With MAKEPCB_SRC pointing at
 # its src/ folder, these check that both sides make the same copper of the same edits.
 if os.environ.get("MAKEPCB_SRC"):
@@ -455,6 +503,12 @@ def test_pair_membership_is_the_boards_differential_pairs_not_pair_points() -> N
     )
     with pytest.raises(DipTraceMcpError, match="differential pair"):
         _apply_board(paired, [STRAIGHTEN])
+    # a remove that says the run is a pair's (its caller lays it again) is let through
+    gone = {"op": "remove", "net": "A", "layer": "Top", "points": STRAIGHTEN["old"]}
+    with pytest.raises(DipTraceMcpError, match="differential pair"):
+        _apply_board(paired, [gone], allow=True)
+    after = _traces(_apply_board(paired, [{**gone, "pair": True}], allow=True), "A")
+    assert sorted(_points(t) for t in after) == [[(5, 4), (8, 4)], [(10, 4), (23, 4)]]
 
 
 def test_a_remove_may_pass_a_via_mark_and_name_a_via_an_earlier_edit_took() -> None:
@@ -511,3 +565,194 @@ def test_an_edit_on_four_layers_names_its_through_vias_span() -> None:
         if (s.get("Size"), s.get("HoleSize")) == ("0.45", "0.2")
     )
     assert (style.get("Lay1"), style.get("Lay2")) == ("0", "3")
+
+
+# join_trace_ends: DipTrace joins copper only where an end record says so
+
+
+def _join(board: ET.Element, **options: Any) -> tuple[DipTraceDocument, dict[str, Any]]:
+    document = DipTraceDocument.from_bytes(Path("board.dipxml"), ET.tostring(board))
+    result = apply_semantic_operations(document, [JoinTraceEndsOperation(**options)])
+    reread = DipTraceDocument.from_bytes(Path("board.dipxml"), result.raw_bytes)
+    assert build_snapshot(reread).board is not None
+    return reread, result.previews[0]["after"]["nets"]
+
+
+def _pieces_of_d(*pieces: tuple[str, str, list[tuple[float, float]]]) -> ET.Element:
+    """The board with net D (Id 3) laid as these traces: (end 1, end 2, points); an end is a pad
+    of R2 / R4 ("R2", "R4") or free ("")."""
+    root = ET.fromstring(_board())
+    traces = root.find("./Board/Nets/Net[Name='D']/Traces")
+    assert traces is not None
+    for trace in traces.findall("./Trace"):
+        traces.remove(trace)
+    pad = {"R2": ("Pad", "1", "2"), "R4": ("Pad", "3", "2"), "": ("Free", "-1", "-1")}
+    for number, (start, end, points) in enumerate(pieces):
+        trace = ET.SubElement(traces, "Trace", {"Id": str(number), "PairSeparateTrace": "-1"})
+        for side, name in (("1", start), ("2", end)):
+            for key, value in zip(("Connected", "Object", "SubObject"), pad[name], strict=True):
+                trace.set(f"{key}{side}", value)
+            trace.set(f"Point{side}", "-1")
+        rows = ET.SubElement(trace, "Points")
+        for index, (x, y) in enumerate(points):
+            row = ET.SubElement(rows, "Point", {"Id": str(index), "X": str(x), "Y": str(y)})
+            if index:
+                row.attrib.update({"Lay": "0", "Width": "0.25", "Arc": "N", "ViaStyle": "-1"})
+    return root
+
+
+def _ends(trace: ET.Element) -> list[tuple[str | None, ...]]:
+    return [
+        tuple(trace.get(f"{key}{side}") for key in ("Connected", "Object", "SubObject", "Point"))
+        for side in ("1", "2")
+    ]
+
+
+def test_join_makes_one_trace_of_two_whose_free_ends_meet() -> None:
+    # the second piece runs the other way: it is laid in reverse
+    board = _pieces_of_d(("R2", "", [(25, 4), (27, 6)]), ("R4", "", [(25, 14), (27, 12), (27, 6)]))
+    document, nets = _join(board)
+    (trace,) = _traces(document, "D")
+    assert nets == {"D": {"spliced": 1}}
+    assert _points(trace) == [(25, 4), (27, 6), (27, 12), (25, 14)]
+    assert [end[:3] for end in _ends(trace)] == [("Pad", "1", "2"), ("Pad", "3", "2")]
+    assert [p.get("Id") for p in trace.findall("Points/Point")] == ["0", "1", "2", "3"]
+    assert [p.get("Lay") for p in trace.findall("Points/Point")] == [None, "0", "0", "0"]
+
+
+def test_join_attaches_an_end_inside_a_segment_to_a_new_vertex_of_that_trace() -> None:
+    whole = ("R2", "R4", [(25, 4), (27, 6), (27, 12), (25, 14)])
+    document, nets = _join(_pieces_of_d(whole, ("", "", [(29, 9), (27, 9)])))
+    passing, stub = _traces(document, "D")
+    assert nets == {"D": {"new_vertex": 1, "on_trace": 1}}
+    assert _points(passing) == [(25, 4), (27, 6), (27, 9), (27, 12), (25, 14)]
+    # the net's Id, the trace's Id, the vertex; the other end joins nothing and stays free
+    assert _ends(stub) == [("Free", "-1", "-1", "-1"), ("Trace", "3", "0", "2")]
+
+
+def test_join_moves_an_end_that_stops_short_only_within_the_snap_asked_for() -> None:
+    whole = ("R2", "R4", [(25, 4), (27, 6), (27, 12), (25, 14)])
+    short = _pieces_of_d(whole, ("", "", [(29, 9), (27.02, 9)]))
+    document, nets = _join(short)
+    assert nets == {} and _ends(_traces(document, "D")[1])[1][0] == "Free"
+    document, nets = _join(short, snap=0.03)
+    passing, stub = _traces(document, "D")
+    assert nets == {"D": {"moved": 1, "new_vertex": 1, "on_trace": 1}}
+    assert _points(stub) == [(29, 9), (27, 9)] and _ends(stub)[1] == ("Trace", "3", "0", "2")
+    assert _points(passing) == [(25, 4), (27, 6), (27, 9), (27, 12), (25, 14)]
+
+
+def test_join_keeps_a_t_on_its_vertex_when_its_trace_is_spliced() -> None:
+    board = _pieces_of_d(
+        ("R2", "", [(25, 4), (27, 6)]),
+        ("", "", [(29, 9), (27, 9)]),
+        ("R4", "", [(25, 14), (27, 12), (27, 9), (27, 6)]),
+    )
+    document, nets = _join(board)
+    passing, stub = _traces(document, "D")
+    assert nets == {"D": {"spliced": 1, "on_trace": 1}}
+    assert [trace.get("Id") for trace in (passing, stub)] == ["0", "1"]  # 0 up in file order
+    assert _points(passing) == [(25, 4), (27, 6), (27, 9), (27, 12), (25, 14)]
+    assert _ends(stub)[1] == ("Trace", "3", "0", "2")
+    # a later edit sees the T: the run it sits on cannot be laid again
+    again = {"op": "replace", "net": "D", "layer": "Top", "width": 0.25}
+    with pytest.raises(DipTraceMcpError, match="meets the run at \\(27, 9\\)"):
+        _apply_to(
+            document, [{**again, "old": [[27, 6], [27, 9], [27, 12]], "new": [[27, 6], [27, 12]]}]
+        )
+
+
+def test_join_splices_three_pieces_and_leaves_the_other_traces_their_numbers() -> None:
+    board = _pieces_of_d(
+        ("R2", "", [(25, 4), (27, 6)]),
+        ("", "", [(27, 6), (27, 9), (27, 12)]),
+        ("", "", [(29, 9), (27, 9)]),
+        ("R4", "", [(25, 14), (27, 12)]),
+    )
+    document, nets = _join(board)
+    passing, stub = _traces(document, "D")
+    assert nets == {"D": {"spliced": 2, "on_trace": 1}}
+    assert [trace.get("Id") for trace in (passing, stub)] == ["0", "1"]
+    assert _points(passing) == [(25, 4), (27, 6), (27, 9), (27, 12), (25, 14)]
+    assert [end[:3] for end in _ends(passing)] == [("Pad", "1", "2"), ("Pad", "3", "2")]
+    assert _points(stub) == [(29, 9), (27, 9)] and _ends(stub)[1] == ("Trace", "3", "0", "2")
+
+
+def test_join_ends_a_passing_trace_on_a_via_of_its_net() -> None:
+    board = _pieces_of_d(("R2", "R4", [(25, 4), (27, 6), (27, 12), (25, 14)]))
+    components = board.find("./Board/Components")
+    assert components is not None
+    via = ET.SubElement(
+        components, "Component", {"Id": "6", "Type": "Via", "ViaStyle": "0", "X": "27.02", "Y": "9"}
+    )
+    ET.SubElement(via, "RefDes").text = "V1"
+    ET.SubElement(ET.SubElement(via, "Pads"), "Pad", {"Id": "1", "NetId": "3"})
+    document, nets = _join(board)
+    first, second = _traces(document, "D")
+    assert nets == {"D": {"through_via": 1}}
+    assert _points(first) == [(25, 4), (27, 6), (27, 9)]
+    assert _points(second) == [(27, 9), (27, 12), (25, 14)]
+    assert [end[:3] for end in _ends(first)] == [("Pad", "1", "2"), ("Pad", "6", "1")]
+    assert [end[:3] for end in _ends(second)] == [("Pad", "6", "1"), ("Pad", "3", "2")]
+
+
+def test_join_leaves_a_trace_whole_when_a_stub_joins_it_to_the_via_beside_it() -> None:
+    # the via's own stub ends on the trace's vertex: the T joins them, nothing is cut or moved
+    board = _pieces_of_d(("R2", "R4", [(25, 4), (27, 6), (27, 9), (27, 12), (25, 14)]))
+    components = board.find("./Board/Components")
+    traces = board.find("./Board/Nets/Net[Name='D']/Traces")
+    assert components is not None and traces is not None
+    via = ET.SubElement(
+        components, "Component", {"Id": "6", "Type": "Via", "ViaStyle": "0", "X": "27.02", "Y": "9"}
+    )
+    ET.SubElement(via, "RefDes").text = "V1"
+    ET.SubElement(ET.SubElement(via, "Pads"), "Pad", {"Id": "1", "NetId": "3"})
+    stub = ET.SubElement(
+        traces,
+        "Trace",
+        {"Id": "1", "Connected1": "Pad", "Object1": "6", "SubObject1": "1", "Point1": "-1",
+         "Connected2": "Free", "Object2": "-1", "SubObject2": "-1", "Point2": "-1"},
+    )  # fmt: skip
+    rows = ET.SubElement(stub, "Points")
+    ET.SubElement(rows, "Point", {"Id": "0", "X": "27.02", "Y": "9"})
+    ET.SubElement(rows, "Point", {"Id": "1", "X": "27", "Y": "9", "Lay": "0", "Width": "0.25"})
+    document, nets = _join(board, snap=0.03)
+    passing, stub = _traces(document, "D")
+    assert nets == {"D": {"on_trace": 1}}
+    assert _points(passing) == [(25, 4), (27, 6), (27, 9), (27, 12), (25, 14)]
+    assert _points(stub) == [(27.02, 9), (27, 9)] and _ends(stub)[1] == ("Trace", "3", "0", "2")
+
+
+def test_join_ends_a_passing_trace_on_a_pad_of_its_net() -> None:
+    # R7's pad 1 lies under the trace from R2 to R4 with no end on it: DipTrace shows a ratline
+    board = _pieces_of_d(("R2", "R4", [(25, 4), (27, 6), (27, 12), (25, 14)]))
+    components = board.find("./Board/Components")
+    pads = board.find("./Board/Nets/Net[Name='D']/Pads")
+    assert components is not None and pads is not None
+    part = copy.deepcopy(next(c for c in components if c.findtext("RefDes") == "R2"))
+    part.attrib.update({"Id": "6", "X": "28", "Y": "9"})
+    part.find("RefDes").text = "R7"  # type: ignore[union-attr]
+    for pad, net in zip(part.findall(".//Pad"), ("3", "-1"), strict=True):
+        pad.set("NetId", net)
+    components.append(part)
+    ET.SubElement(pads, "Item", {"Comp": "6", "Pad": "1"})
+    document, nets = _join(board)
+    first, second = _traces(document, "D")
+    assert nets == {"D": {"through_pad": 1}}
+    assert _points(first) == [(25, 4), (27, 6), (27, 9)]
+    assert _points(second) == [(27, 9), (27, 12), (25, 14)]
+    assert [end[:3] for end in _ends(first)] == [("Pad", "1", "2"), ("Pad", "6", "1")]
+    assert [end[:3] for end in _ends(second)] == [("Pad", "6", "1"), ("Pad", "3", "2")]
+    assert _join(ET.fromstring(document.raw_bytes))[1] == {}  # joined: nothing left to cut
+
+
+def test_a_pattern_pad_marked_bottom_is_on_the_side_opposite_its_part() -> None:
+    board = _board().replace(b'Locked="N" Side="Top"><Number>2', b'Locked="N" Side="Bottom"><Number>2')
+    snapshot = build_snapshot(DipTraceDocument.from_bytes(Path("board.dipxml"), board))
+    assert snapshot.board is not None
+    sides = {
+        (snapshot.get_object(pad.parent_id or "").refdes, pad.name): pad.side
+        for pad in snapshot.board.pads
+    }
+    assert (sides["R1", "1"], sides["R1", "2"]) == ("Top", "Bottom")
+    assert (sides["R6", "1"], sides["R6", "2"]) == ("Bottom", "Top")

@@ -223,13 +223,34 @@ def test_semantic_operation_error_paths_and_sparse_testpoint_creation() -> None:
 
 def test_sync_endpoint_resolution_guards() -> None:
     with pytest.raises(ObjectNotFoundError, match="component"):
-        compiler._sync_endpoint({}, "U1", "1")
+        compiler._sync_endpoints({}, "U1", "1")
     component = ET.Element("Component", {"Id": "1"})
     ET.SubElement(ET.SubElement(component, "Pads"), "Pad", {"Id": "1", "Number": "1"})
     with pytest.raises(EditError, match="unique pad"):
-        compiler._sync_endpoint({"u1": component}, "U1", "2")
-    key, pad = compiler._sync_endpoint({"u1": component}, "U1", "1")
+        compiler._sync_endpoints({"u1": component}, "U1", "2")
+    [(key, pad)] = compiler._sync_endpoints({"u1": component}, "U1", "1")
     assert key == ("1", "1") and pad.get("Number") == "1"
+
+
+def test_sync_endpoints_of_a_terminal_on_several_pads() -> None:
+    """A board saved by DipTrace numbers placed pads in the pattern; "25@" is one shell on four tabs."""
+    component = ET.Element("Component", {"Id": "7", "PatternStyle": "Conn"})
+    pads = ET.SubElement(component, "Pads")
+    for pad_id in ("1", "2", "3"):
+        ET.SubElement(pads, "Pad", {"Id": pad_id})
+    pattern = ET.fromstring(
+        "<Pattern><Pads>"
+        '<Pad Id="1"><Number>A1</Number></Pad>'
+        '<Pad Id="2"><Number>25@</Number></Pad>'
+        '<Pad Id="3"><Number>25@</Number></Pad>'
+        "</Pads></Pattern>"
+    )
+    groups = {"conn": compiler._sync_pattern_pad_groups(pattern)}
+    found = compiler._sync_endpoints({"j1": component}, "J1", "25", groups)
+    assert [key for key, _ in found] == [("7", "2"), ("7", "3")]
+    assert [key for key, _ in compiler._sync_endpoints({"j1": component}, "J1", "A1", groups)] == [
+        ("7", "1")
+    ]
 
 
 def test_sync_repairs_pattern_defaults_and_missing_component_container() -> None:

@@ -186,8 +186,15 @@ def test_vertical_pin_orientation_follows_resolved_tip_geometry() -> None:
     assert resolved.absolute_orientation_deg == pytest.approx(270.0)
 
 
-def test_mirrored_part_pin_geometry_tracks_the_rendered_side() -> None:
+def test_flipped_part_keeps_the_pins_of_its_own_component_style() -> None:
+    """DipTrace's XML mirrors the pins in the flipped part's component style: nothing is left
+    for the flag to do (KVM schematic: HDMI1's style holds the mirrored pins of HDMI2's)."""
     document = _schematic_document_with_embedded_library()
+    plain = next(
+        pin
+        for pin in resolve_document_schematic_pin_geometry(document).pins
+        if pin.refdes == "R1" and pin.pin_index == 0
+    )
     part = document.container.find("./Components/Part[@Id='0']")
     assert part is not None
     part.set("HorzFlip", "Y")
@@ -195,8 +202,8 @@ def test_mirrored_part_pin_geometry_tracks_the_rendered_side() -> None:
     resolution = resolve_document_schematic_pin_geometry(document)
 
     pin = next(pin for pin in resolution.pins if pin.refdes == "R1" and pin.pin_index == 0)
-    assert pin.absolute_position == pytest.approx({"x": 11.5, "y": 20.0})
-    assert pin.absolute_orientation_deg == pytest.approx(180.0)
+    assert pin.absolute_position == pytest.approx(plain.absolute_position)
+    assert pin.absolute_orientation_deg == pytest.approx(plain.absolute_orientation_deg)
 
 
 def test_embedded_design_cache_is_primary_document_geometry_source() -> None:

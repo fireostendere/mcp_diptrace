@@ -12,6 +12,7 @@ from diptrace_mcp.config import Settings
 from diptrace_mcp.domain import QuerySelector
 from diptrace_mcp.errors import (
     AmbiguousSelectorError,
+    DipTraceMcpError,
     EditError,
     LockedObjectError,
     Sha256MismatchError,
@@ -540,6 +541,38 @@ def test_testpoint_add_move_remove_roundtrip() -> None:
         f"./Library[@Type='DipTrace-PatternLibrary']/Patterns/Pattern[@PatternStyle='{pattern_style}']"
     ) is None
     assert removed_root.find("./Board/FutureExtension[@Vendor='fixture']") is not None
+
+
+def test_remove_testpoints_takes_a_one_pad_tp_library_part_only_when_asked() -> None:
+    added = apply_semantic_operations(
+        _load("pcb.xml"),
+        [AddTestpointOperation(net="VCC", x=5, y=5, side="Top", pad_diameter=1.2, refdes="TP1")],
+    )
+    # DipTrace's own test point: a library part named TP_..., any RefDes
+    raw = added.raw_bytes.replace(b"<RefDes>TP1</RefDes>", b"<RefDes>USB1_CC1</RefDes>")
+    root = ET.fromstring(raw)
+    part = root.find("./Board/Components/Component[RefDes='USB1_CC1']")
+    assert part is not None
+    part.set("Type", "LibraryComponent")
+    name = part.find("Name")
+    assert name is not None
+    name.text = "TP_1.00MM"
+    document = DipTraceDocument.from_bytes(Path("board.dipxml"), ET.tostring(root))
+    chosen = QuerySelector(refdes=["USB1_CC1"])
+    with pytest.raises(DipTraceMcpError):
+        apply_semantic_operations(document, [RemoveTestpointsOperation(selector=chosen)])
+    with pytest.raises(DipTraceMcpError, match="not a one-pad TP_ part"):
+        apply_semantic_operations(
+            document,
+            [RemoveTestpointsOperation(selector=QuerySelector(refdes=["R1"]), library_parts=True)],
+        )
+    removed = apply_semantic_operations(
+        document, [RemoveTestpointsOperation(selector=chosen, library_parts=True)]
+    )
+    after = ET.fromstring(removed.raw_bytes)
+    assert after.find("./Board/Components/Component[RefDes='USB1_CC1']") is None
+    assert after.find(f"./Board/Nets/Net/Pads/Item[@Comp='{part.get('Id')}']") is None
+    assert after.find("./Board/Components/Component[RefDes='R1']") is not None
 
 
 def test_testpoint_rejects_outside_board_and_component_overlap() -> None:

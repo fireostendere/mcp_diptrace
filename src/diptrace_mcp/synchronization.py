@@ -149,19 +149,91 @@ def _board_bounds(pcb: DipTraceDocument) -> tuple[float, float, float, float] | 
     return min(xs), min(ys), max(xs), max(ys)
 
 
-def _net_port_part_ids(schematic: DipTraceDocument) -> set[str]:
-    """Ids of schematic parts whose embedded library part is a native Net Port."""
-    port_parts = {
-        (component.get("ComponentStyle", ""), part.get("Id", ""))
+def _library_part_types(schematic: DipTraceDocument) -> dict[tuple[str, str], ET.Element]:
+    return {
+        (component.get("ComponentStyle", ""), part.get("Id", "")): part
         for component in schematic.root.findall("./Library/Components/Component")
         for part in component.findall("./Part")
-        if part.get("PartType") in {"Net Port", "2"}
     }
-    return {
-        part.get("Id", "")
-        for part in schematic.container.findall("./Components/Part")
-        if (part.get("ComponentStyle", ""), part.get("ComponentPart", "")) in port_parts
-    }
+
+
+def _part_ids_of_type(schematic: DipTraceDocument, types: set[str]) -> set[str]:
+    library = _library_part_types(schematic)
+    found: set[str] = set()
+    for part in schematic.container.findall("./Components/Part"):
+        lib = library.get((part.get("ComponentStyle", ""), part.get("ComponentPart", "")))
+        if lib is not None and lib.get("PartType") in types:
+            found.add(part.get("Id", ""))
+    return found
+
+
+def _net_port_part_ids(schematic: DipTraceDocument) -> set[str]:
+    """Ids of schematic parts whose embedded library part is a native Net Port."""
+    return _part_ids_of_type(schematic, {"Net Port", "2"})
+
+
+def _hierarchy_part_ids(schematic: DipTraceDocument) -> set[str]:
+    """Ids of hierarchy blocks and of their connectors: drawing objects, never footprints."""
+    return _part_ids_of_type(schematic, {"Hierarchy Block", "Hierarchy Connector"})
+
+
+def _hierarchy_net_roots(schematic: DipTraceDocument) -> dict[str, str]:
+    """Net id -> the id of the net it is one circuit with through hierarchy blocks.
+
+    A block's pin and its connector in the block's sheet are one net, whatever each side
+    calls it. DipTrace links them by the library pin's PadId, the connector part's Id;
+    without that, by the connector's name in the block's sheet (the library part's Int1).
+    The net outside the block gives the joined net its name.
+    """
+    library = _library_part_types(schematic)
+    parts = schematic.container.findall("./Components/Part")
+
+    def lib_of(part: ET.Element) -> ET.Element | None:
+        return library.get((part.get("ComponentStyle", ""), part.get("ComponentPart", "")))
+
+    def first_net(part: ET.Element) -> str:
+        pin = part.find("./Pins/Pin")
+        return (pin.get("NetId") or "") if pin is not None else ""
+
+    connector_by_id: dict[str, ET.Element] = {}
+    connectors_by_name: dict[tuple[str, str], list[ET.Element]] = {}
+    for part in parts:
+        lib = lib_of(part)
+        if lib is not None and lib.get("PartType") == "Hierarchy Connector":
+            connector_by_id[part.get("Id", "")] = part
+            connectors_by_name.setdefault(
+                (part.get("Sheet") or "0", _text(part, "Name")), []
+            ).append(part)
+
+    same: dict[str, str] = {}
+
+    def root(net: str) -> str:
+        while same.get(net, net) != net:
+            net = same[net]
+        return net
+
+    for part in parts:
+        lib = lib_of(part)
+        if lib is None or lib.get("PartType") != "Hierarchy Block":
+            continue
+        lib_pins = lib.findall("./Pins/Pin")
+        for index, pin in enumerate(part.findall("./Pins/Pin")):
+            outer = pin.get("NetId") or ""
+            if not outer or index >= len(lib_pins):
+                continue
+            linked = connector_by_id.get(lib_pins[index].get("PadId") or "")
+            inner_parts = (
+                [linked]
+                if linked is not None
+                else connectors_by_name.get(
+                    (lib.get("Int1") or "", _text(lib_pins[index], "Name")), []
+                )
+            )
+            for inner_part in inner_parts:
+                inner = first_net(inner_part)
+                if inner and root(inner) != root(outer):
+                    same[root(inner)] = root(outer)
+    return {net: root(net) for net in list(same)}
 
 
 def _inferred_pattern(part: ET.Element) -> str | None:
@@ -180,6 +252,96 @@ def _inferred_pattern(part: ET.Element) -> str | None:
     return None
 
 
+def _name_nets_by_board_pads(
+    pcb: DipTraceDocument,
+    nets: list[dict[str, Any]],
+    patterns: dict[str, tuple[DipTraceDocument, ET.Element]],
+    drawn: set[tuple[str, str]],
+) -> None:
+    """Give each schematic net the name of the board net it shares the most pads with.
+
+    A pad the symbol has no pin for (the far pad of a flow-through protection array, which
+    the part joins to the near one inside itself) stays on the net when the same part has a
+    drawn pin there: the trace through it is the net's copper.
+
+    The board's net names come from an older schematic revision: a net that was renamed,
+    or took an automatic "Net N", is still the same copper. Matching is one to one, the
+    largest overlap first. A schematic net left without a board net must not land on a
+    foreign board net by name, so a taken name gets a suffix.
+    """
+    number_by_style: dict[str, dict[str, str]] = {}
+    pad_of: dict[tuple[str, str], tuple[str, str]] = {}
+    spelled: dict[tuple[str, str], tuple[str, str]] = {}
+    # DipTrace lists a pad joined inside the part (InternalConnection) on the pad only
+    by_net_id: dict[str, set[tuple[str, str]]] = {}
+    for component in pcb.container.findall("./Components/Component"):
+        refdes = _text(component, "RefDes").casefold()
+        style = (component.get("PatternStyle") or "").casefold()
+        if style not in number_by_style:
+            entry = patterns.get(style)
+            number_by_style[style] = (
+                {
+                    (pad.get("Id") or ""): (pad.findtext("./Number") or "").strip()
+                    for pad in entry[1].findall("./Pads/Pad")
+                }
+                if entry is not None and entry[0] is pcb
+                else {}
+            )
+        for pad in component.findall("./Pads/Pad"):
+            pad_id = pad.get("Id") or ""
+            number = pad.get("Number") or number_by_style[style].get(pad_id) or pad_id
+            key = (refdes, number.rstrip("@").casefold())
+            pad_of[(component.get("Id", ""), pad_id)] = key
+            spelled[key] = (_text(component, "RefDes"), number)
+            if pad.get("NetId"):
+                by_net_id.setdefault(pad.get("NetId", ""), set()).add(key)
+    board: dict[str, set[tuple[str, str]]] = {}
+    for net in pcb.container.findall("./Nets/Net"):
+        name = _text(net, "Name")
+        if name:
+            board[name] = {
+                pad_of[key]
+                for item in net.findall("./Pads/Item")
+                if (key := (item.get("Comp", ""), item.get("Pad", ""))) in pad_of
+            } | by_net_id.get(net.get("Id", ""), set())
+    wanted = [
+        {(item["refdes"].casefold(), item["pad_number"].casefold()) for item in net["endpoints"]}
+        for net in nets
+    ]
+    pairs = sorted(
+        (
+            (len(pads & wanted[index]), -len(pads ^ wanted[index]), name, index)
+            for name, pads in board.items()
+            for index in range(len(nets))
+            if pads & wanted[index]
+        ),
+        reverse=True,
+    )
+    taken: dict[str, int] = {}
+    named: dict[int, str] = {}
+    for _shared, _odd, name, index in pairs:
+        if name not in taken and index not in named:
+            taken[name] = index
+            named[index] = name
+    board_names = {name.casefold() for name in board}
+    used = {name.casefold() for name in named.values()}
+    for index, net in enumerate(nets):
+        if index in named:
+            net["name"] = named[index]
+            parts_here = {refdes for refdes, _ in wanted[index]}
+            net["endpoints"].extend(
+                {"refdes": spelled[pad][0], "pad_number": spelled[pad][1]}
+                for pad in sorted(board[named[index]] - wanted[index])
+                if pad not in drawn and pad[0] in parts_here
+            )
+            continue
+        name = net["name"]
+        while name.casefold() in board_names or name.casefold() in used:
+            name += "_S"
+        net["name"] = name
+        used.add(name.casefold())
+
+
 def build_sync_plan(
     schematic: DipTraceDocument,
     pcb: DipTraceDocument,
@@ -192,6 +354,7 @@ def build_sync_plan(
     allow_reconnect: bool = False,
     reconciliation_mode: Literal["additive", "exact"] = "additive",
     allow_locked_reconciliation: bool = False,
+    keep_routing: bool = False,
 ) -> SyncPlan:
     if schematic.kind != "schematic" or pcb.kind != "pcb":
         raise DocumentError("sync_schematic_to_pcb requires schematic and PCB documents")
@@ -203,7 +366,10 @@ def build_sync_plan(
             raise AmbiguousSelectorError(f"Duplicate component mapping: {provided_mapping.refdes}")
         mapping_by_refdes[key] = provided_mapping
 
-    net_port_ids = _net_port_part_ids(schematic)
+    hierarchy_ids = _hierarchy_part_ids(schematic)
+    net_roots = _hierarchy_net_roots(schematic)
+    # Blocks and their connectors carry connectivity like Net Ports and get no footprint.
+    net_port_ids = _net_port_part_ids(schematic) | hierarchy_ids
     net_port_refdes: set[str] = set()
     parts_by_refdes: dict[str, list[ET.Element]] = {}
     parts_by_id: dict[str, ET.Element] = {}
@@ -286,6 +452,7 @@ def build_sync_plan(
     component_specs: list[dict[str, Any]] = []
     pin_to_pad: dict[tuple[str, int], tuple[str, str]] = {}
     cached_pin_map = schematic_pin_pad_numbers(schematic)
+    library_parts = _library_part_types(schematic)
     copied_patterns: dict[str, str] = {}
     copied_pad_styles: dict[str, str] = {}
     warnings: list[str] = []
@@ -385,10 +552,29 @@ def build_sync_plan(
         if mapping is not None and mapping.pad_numbers:
             pad_numbers = list(mapping.pad_numbers)
         elif target is not None:
-            pad_numbers = [
-                (pad.get("Number") or pad.get("Id") or "").strip()
-                for pad in target.findall("./Pads/Pad")
-            ]
+            # A placed pad carries its Id; its number lives in the board's embedded pattern.
+            number_by_id = (
+                {
+                    (pad.get("Id") or ""): (pad.findtext("./Number") or "").strip()
+                    for pad in pattern_entry[1].findall("./Pads/Pad")
+                }
+                if pattern_entry is not None and pattern_entry[0] is pcb
+                else {}
+            )
+            # Pads numbered "N@" are one terminal with one number: it is listed once.
+            pad_numbers = list(
+                dict.fromkeys(
+                    (
+                        pad.get("Number")
+                        or number_by_id.get(pad.get("Id") or "")
+                        or pad.get("Id")
+                        or ""
+                    )
+                    .strip()
+                    .rstrip("@")
+                    for pad in target.findall("./Pads/Pad")
+                )
+            )
         elif pattern_entry is not None:
             pad_numbers = _pattern_pad_numbers(pattern_entry[1])
         else:
@@ -419,9 +605,19 @@ def build_sync_plan(
             # Pin indices are local to symbol sections. Never guess that pin N
             # corresponds to the Nth footprint pad, even for a single-part IC.
             for part in parts:
-                for pin_index, _ in enumerate(part.findall("./Pins/Pin")):
+                section = library_parts.get(
+                    (part.get("ComponentStyle", ""), part.get("ComponentPart", ""))
+                )
+                declared = section.findall("./Pins/Pin") if section is not None else []
+                part_pins = part.findall("./Pins/Pin")
+                for pin_index, _ in enumerate(part_pins):
                     pin_key = (part.get("Id", ""), pin_index)
                     number = cached_pin_map.get(pin_key)
+                    if number is None and len(declared) == len(part_pins):
+                        # No pattern is attached in the schematic: the symbol pin still
+                        # declares its pad (<PadNumber>). It is taken only when the
+                        # footprint has a pad of exactly that number (checked below).
+                        number = (declared[pin_index].findtext("./PadNumber") or "").strip() or None
                     if number is not None and number in pad_numbers:
                         pin_to_pad[pin_key] = (refdes, number)
 
@@ -474,10 +670,13 @@ def build_sync_plan(
                     )
 
     nets: list[dict[str, Any]] = []
+    net_elements = schematic.container.findall("./Nets/Net")
+    name_by_id = {net.get("Id", ""): _text(net, "Name") for net in net_elements}
+    joined: dict[str, dict[str, Any]] = {}  # the joined net's name -> its entry in nets
     endpoint_owner: dict[tuple[str, str], str] = {}
     net_names: set[str] = set()
     net_ids: set[str] = set()
-    for net in schematic.container.findall("./Nets/Net"):
+    for net in net_elements:
         name = _text(net, "Name")
         if not name:
             raise EditError("Every synchronized schematic net requires a name")
@@ -486,6 +685,8 @@ def build_sync_plan(
             raise EditError("Synchronized nets require unique names and nonempty unique IDs")
         net_names.add(name.casefold())
         net_ids.add(net_id)
+        # A net inside a hierarchy block goes out under the name of the net at the block's pin.
+        name = name_by_id.get(net_roots.get(net_id, net_id)) or name
         endpoints: list[dict[str, str]] = []
         for item in net.findall("./Pins/Item"):
             part_id = item.get("Part", "")
@@ -525,7 +726,19 @@ def build_sync_plan(
             }
             if len(unique) != len(endpoints):
                 raise EditError(f"Net {name} contains duplicate mapped PCB endpoints")
-            nets.append({"name": name, "endpoints": endpoints})
+            entry = joined.get(name.casefold())
+            if entry is None:
+                entry = joined[name.casefold()] = {"name": name, "endpoints": []}
+                nets.append(entry)
+            entry["endpoints"].extend(endpoints)
+
+    if keep_routing:
+        _name_nets_by_board_pads(
+            pcb,
+            nets,
+            patterns,
+            {(refdes.casefold(), number.casefold()) for refdes, number in pin_to_pad.values()},
+        )
 
     operation = SyncSchematicToPcbOperation.model_validate(
         {
@@ -539,12 +752,18 @@ def build_sync_plan(
             "allow_reconnect": allow_reconnect,
             "reconciliation_mode": reconciliation_mode,
             "allow_locked_reconciliation": allow_locked_reconciliation,
+            "keep_routing": keep_routing,
         }
     )
-    if net_port_ids:
+    if net_port_ids - hierarchy_ids:
         warnings.append(
-            f"{len(net_port_ids)} Net Port part(s) are not physical components and were "
-            "not synchronized"
+            f"{len(net_port_ids - hierarchy_ids)} Net Port part(s) are not physical components "
+            "and were not synchronized"
+        )
+    if hierarchy_ids:
+        warnings.append(
+            f"{len(hierarchy_ids)} hierarchy block/connector part(s) are not physical "
+            "components; the nets they link were joined"
         )
     if reconciliation_mode == "exact":
         warnings.append(

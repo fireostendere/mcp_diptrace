@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import math
 import xml.etree.ElementTree as ET
 from collections.abc import Callable
@@ -45,6 +46,8 @@ from .operations import (
     DeleteWireOperation,
     DisconnectPinsOperation,
     GroupComponentsOperation,
+    JoinTraceEndsOperation,
+    MergeNetsOperation,
     MoveBoardTextsOperation,
     MoveComponentsOperation,
     MoveTestpointsOperation,
@@ -60,6 +63,7 @@ from .operations import (
     SetComponentPropertiesOperation,
     SetComponentSideOperation,
     SetComponentValueOperation,
+    SetCopperPourBoundaryOperation,
     SetPanelizationOperation,
     SetPinNoConnectOperation,
     SetTextStyleOperation,
@@ -73,9 +77,11 @@ from .routing_compiler import (
     ROUTING_OPERATION_TYPES,
     RoutingOperation,
     apply_routing_operation,
+    unpair_differential_pairs,
     via_pad_violation_pairs,
 )
-from .trace_edits import apply_trace_edits
+from .trace_edits import FREE, apply_trace_edits
+from .trace_joins import join_trace_ends
 from .xml_document import (
     DipTraceDocument,
     RawTreeSnapshot,
@@ -181,6 +187,7 @@ def apply_semantic_operations(
                 ConnectPinsOperation,
                 DisconnectPinsOperation,
                 DeletePartsOperation,
+                MergeNetsOperation,
             ),
         )
         for operation in operations
@@ -1202,10 +1209,20 @@ def _apply_remove_testpoints(
 ) -> tuple[dict[str, Any], int]:
     if document.kind != "pcb":
         raise CapabilityUnavailableError("Testpoints require a PCB document")
-    targets = _select_records(snapshot, operation.selector, {"testpoint"})
+    kinds = {"testpoint", "component"} if operation.library_parts else {"testpoint"}
+    targets = _select_records(snapshot, operation.selector, kinds)
     components = document.container.find("./Components")
     if components is None:
         raise ObjectNotFoundError("PCB Components section is absent")
+    for record in targets:  # a library part goes only when it is a test point by its pattern
+        element = _resolved_element(snapshot, record)
+        if record.kind == "component" and not (
+            (element.findtext("Name") or "").upper().startswith("TP_")
+            and len(element.findall("./Pads/Pad")) == 1
+        ):
+            raise GeometryError(
+                f"{record.refdes} is not a one-pad TP_ part: remove_testpoints leaves it"
+            )
     before: list[dict[str, Any]] = []
     patch_count = 0
     pattern_library = embedded_pattern_library(document)
@@ -1426,33 +1443,46 @@ def _require_reconciliation_unlocked(
         )
 
 
-def _sync_endpoint_key(
+def _sync_endpoints(
     component_by_refdes: dict[str, ET.Element],
     refdes: str,
     pad_number: str,
-) -> tuple[str, str]:
-    key, _pad = _sync_endpoint(component_by_refdes, refdes, pad_number)
-    return key
-
-
-def _sync_endpoint(
-    component_by_refdes: dict[str, ET.Element],
-    refdes: str,
-    pad_number: str,
-) -> tuple[tuple[str, str], ET.Element]:
+    pad_groups_by_style: dict[str, dict[str, list[str]]] | None = None,
+) -> list[tuple[tuple[str, str], ET.Element]]:
+    """The placed pads of one terminal: one pad, or every pad numbered "N@"."""
     component = component_by_refdes.get(refdes.casefold())
     if component is None:
         raise ObjectNotFoundError(f"Synchronized PCB component was not found: {refdes}")
-    matching_pads = [
-        pad
-        for pad in component.findall("./Pads/Pad")
-        if (pad.get("Number") or pad.get("Id") or "").casefold()
-        == pad_number.casefold()
-    ]
-    if len(matching_pads) != 1:
+    # A board saved by DipTrace keeps a pad's number in the embedded pattern only (the
+    # placed pad has its Id): "TP", "A1" and the like are found through the pattern.
+    wanted_ids = (pad_groups_by_style or {}).get(
+        (component.get("PatternStyle") or "").casefold(), {}
+    ).get(pad_number.rstrip("@").casefold())
+    pads = component.findall("./Pads/Pad")
+    if wanted_ids and not any(pad.get("Number") for pad in pads):
+        matching_pads = [pad for pad in pads if pad.get("Id") in wanted_ids]
+    else:
+        matching_pads = [
+            pad
+            for pad in pads
+            if (pad.get("Number") or pad.get("Id") or "").casefold() == pad_number.casefold()
+        ]
+        if len(matching_pads) > 1:
+            matching_pads = []
+    if not matching_pads:
         raise EditError(f"Cannot resolve unique pad {refdes}:{pad_number}")
-    pad = matching_pads[0]
-    return (component.get("Id", ""), pad.get("Id", "")), pad
+    return [((component.get("Id", ""), pad.get("Id", "")), pad) for pad in matching_pads]
+
+
+def _sync_pattern_pad_groups(pattern: ET.Element) -> dict[str, list[str]]:
+    """Pad ids by pad number; pads numbered "N@" share the number N (one terminal)."""
+    result: dict[str, list[str]] = {}
+    for pad in pattern.findall("./Pads/Pad"):
+        number = (pad.findtext("./Number") or "").strip()
+        pad_id = (pad.get("Id") or "").strip()
+        if number and pad_id:
+            result.setdefault(number.rstrip("@").casefold(), []).append(pad_id)
+    return result
 
 
 def _normalize_sync_pattern_for_pcb_cache(
@@ -1524,8 +1554,10 @@ def _sync_pattern_pad_ids(pattern: ET.Element) -> dict[str, str]:
         pad_id = (pad.get("Id") or "").strip()
         if not number or not pad_id:
             continue
-        key = number.casefold()
+        key = number.rstrip("@").casefold()
         if key in result:
+            if number.endswith("@"):  # one terminal on several pads: the first stands for it
+                continue
             raise EditError(f"Embedded pattern has duplicate pad number: {number}")
         result[key] = pad_id
     return result
@@ -1870,6 +1902,9 @@ def _apply_sync_schematic_to_pcb(
     }
     pattern_pad_ids_by_style = {
         key: _sync_pattern_pad_ids(item) for key, item in pattern_by_style.items()
+    }
+    pattern_pad_groups_by_style = {
+        key: _sync_pattern_pad_groups(item) for key, item in pattern_by_style.items()
     }
 
     components = document.container.find("./Components")
@@ -2236,6 +2271,9 @@ def _apply_sync_schematic_to_pcb(
             available_numbers = {
                 (pad.get("Number") or pad.get("Id") or "").casefold() for pad in pads
             }
+            available_numbers |= set(
+                pattern_pad_ids_by_style.get(current_pattern.casefold(), {})
+            )
             missing_numbers = [
                 number
                 for number in spec.pad_numbers
@@ -2267,9 +2305,13 @@ def _apply_sync_schematic_to_pcb(
 
     if operation.reconciliation_mode == "exact":
         desired_component_keys = {item.refdes.casefold() for item in operation.components}
+        removed_component_ids: set[str] = set()
         for key, extra_component in list(existing_components.items()):
             if key in desired_component_keys:
                 continue
+            if extra_component.get("Type") == "Via":
+                continue  # a static via is the board's copper, never a schematic part
+            removed_component_ids.add(extra_component.get("Id", ""))
             refdes = (extra_component.findtext("./RefDes") or "").strip() or key
             _require_reconciliation_unlocked(
                 extra_component,
@@ -2309,15 +2351,26 @@ def _apply_sync_schematic_to_pcb(
 
     desired_endpoints_by_net = {
         net_spec.name.casefold(): [
-            _sync_endpoint_key(
+            key
+            for endpoint in net_spec.endpoints
+            for key, _pad in _sync_endpoints(
                 component_by_refdes,
                 endpoint.refdes,
                 endpoint.pad_number,
+                pattern_pad_groups_by_style,
             )
-            for endpoint in net_spec.endpoints
         ]
         for net_spec in operation.nets
     }
+    static_via_ids = {
+        item.get("Id", "")
+        for item in components.findall("./Component")
+        if item.get("Type") == "Via"
+    }
+    endpoint_owner = {
+        endpoint: key for key, items in desired_endpoints_by_net.items() for endpoint in items
+    }
+    moving: dict[str, list[ET.Element]] = {}
     if operation.reconciliation_mode == "exact":
         desired_net_keys = set(desired_endpoints_by_net)
         for key, extra_net in list(existing_nets.items()):
@@ -2359,6 +2412,11 @@ def _apply_sync_schematic_to_pcb(
             current_endpoints = [
                 (item.get("Comp", ""), item.get("Pad", "")) for item in current_items
             ]
+            # Static vias stay on the net they stitch.
+            desired_endpoints = [
+                *desired_endpoints,
+                *(item for item in current_endpoints if item[0] in static_via_ids),
+            ]
             if set(current_endpoints) == set(desired_endpoints):
                 continue
             net_name = (target_net.findtext("./Name") or "").strip() or key
@@ -2384,10 +2442,47 @@ def _apply_sync_schematic_to_pcb(
             for component_id, pad_id in desired_endpoints:
                 ET.SubElement(net_pads, "Item", {"Comp": component_id, "Pad": pad_id})
                 patch_count += 1
+            removed_traces = 0
             if traces is not None:
+                kept_pads = set(desired_endpoints)
                 for trace in trace_elements:
+                    ends_off = [
+                        end
+                        for end in ("1", "2")
+                        if trace.get(f"Connected{end}") == "Pad"
+                        and (trace.get(f"Object{end}", ""), trace.get(f"SubObject{end}", ""))
+                        not in kept_pads
+                    ]
+                    if operation.keep_routing and not ends_off:
+                        continue  # the copper still joins pads of this net
+                    if operation.keep_routing and all(
+                        trace.get(f"Object{end}", "") in removed_component_ids for end in ends_off
+                    ):
+                        # The part is gone, the net is not: a line that ran through its pads
+                        # (a protection array) is still the line. What ends in the air now is
+                        # a stub for the cleanup that follows.
+                        for end in ends_off:
+                            trace.set(f"Connected{end}", "Free")
+                            trace.set(f"Object{end}", "-1")
+                            trace.set(f"SubObject{end}", "-1")
+                        patch_count += 1
+                        continue
                     traces.remove(trace)
                     patch_count += 1
+                    ends = {
+                        endpoint_owner.get(
+                            (trace.get(f"Object{end}", ""), trace.get(f"SubObject{end}", ""))
+                        )
+                        if trace.get(f"Connected{end}") == "Pad"
+                        else None
+                        for end in ("1", "2")
+                    }
+                    if operation.keep_routing and len(ends) == 1 and None not in ends:
+                        # both pads left for one net together: their trace goes with them
+                        # a copy: the document refuses the same element under a new parent
+                        moving.setdefault(ends.pop(), []).append(copy.deepcopy(trace))
+                        continue
+                    removed_traces += 1
             net_id = target_net.get("Id", "")
             stable = stable_id("net", document.source_type, f"xml:{net_id}")
             changed_ids.append(stable)
@@ -2396,10 +2491,14 @@ def _apply_sync_schematic_to_pcb(
                     "id": stable,
                     "net": net_name,
                     "action": "exact_connectivity_reconciled",
-                    "removed_trace_count": len(trace_elements),
+                    "removed_trace_count": removed_traces,
                 }
             )
 
+        if operation.keep_routing:
+            from .trace_edits import _number_traces  # imports this module's neighbours
+
+            patch_count += _number_traces(document)
         connectivity_mutated = True
 
     next_net_id = int(_next_numeric_id(nets_container.findall("./Net")))
@@ -2449,6 +2548,15 @@ def _apply_sync_schematic_to_pcb(
             "net", document.source_type, f"xml:{sync_net.get('Id', '')}"
         )
         net_changed = net_was_created
+        if arriving := moving.pop(net_spec.name.casefold(), []):
+            from .trace_edits import _number_traces
+
+            arriving_to = sync_net.find("./Traces")
+            if arriving_to is None:
+                arriving_to = ET.SubElement(sync_net, "Traces")
+            arriving_to.extend(arriving)
+            patch_count += len(arriving) + _number_traces(document)
+            net_changed = True
         if sync_net.get("HiddenId") is None:
             sync_net.set("HiddenId", str(next_hidden_net_id))
             next_hidden_net_id += 1
@@ -2472,12 +2580,16 @@ def _apply_sync_schematic_to_pcb(
             pads_container = ET.SubElement(sync_net, "Pads")
             patch_count += 1
             net_changed = True
-        for endpoint in net_spec.endpoints:
-            endpoint_key, component_pad = _sync_endpoint(
+        for endpoint, (endpoint_key, component_pad) in (
+            (endpoint, item)
+            for endpoint in net_spec.endpoints
+            for item in _sync_endpoints(
                 component_by_refdes,
                 endpoint.refdes,
                 endpoint.pad_number,
+                pattern_pad_groups_by_style,
             )
+        ):
             current_net = endpoint_nets.get(endpoint_key)
             if current_net is not None and current_net is not sync_net:
                 current_name = (current_net.findtext("./Name") or "").strip()
@@ -2486,7 +2598,7 @@ def _apply_sync_schematic_to_pcb(
                         f"PCB endpoint {endpoint.refdes}:{endpoint.pad_number} is already "
                         f"connected to {current_name}; set allow_reconnect=true to move it"
                     )
-                if current_net.findall("./Traces/Trace"):
+                if current_net.findall("./Traces/Trace") and not operation.keep_routing:
                     raise EditError(
                         f"Cannot reconnect routed endpoint {endpoint.refdes}:{endpoint.pad_number}"
                     )
@@ -3532,6 +3644,79 @@ def _apply_delete_copper_pours(
     ), len(removed) + via_count
 
 
+def _apply_set_copper_pour_boundary(
+    index: int,
+    document: DipTraceDocument,
+    snapshot: DocumentSnapshot,
+    operation: SetCopperPourBoundaryOperation,
+    changed_ids: list[str],
+) -> tuple[dict[str, Any], int]:
+    _require_pcb(document, "set_copper_pour_boundary")
+    board = document.container
+    net = next(
+        (
+            item
+            for item in board.findall("./Nets/Net")
+            if (item.findtext("./Name") or "").casefold() == operation.net.casefold()
+        ),
+        None,
+    )
+    if net is None:
+        raise ObjectNotFoundError(f"Net was not found: {operation.net}")
+    layer_id = unique_named(board.findall("./CopperLayers/Lay"), operation.layer, "layer").get(
+        "Id", ""
+    )
+    if any(set(item) != {"x", "y"} for item in operation.points):
+        raise EditError("Each boundary point is {x, y} in mm")
+
+    def box(pour: ET.Element) -> list[float]:
+        xs = [xml_number_mm(document, item, "X") for item in pour.findall("./Points/Point")]
+        ys = [xml_number_mm(document, item, "Y") for item in pour.findall("./Points/Point")]
+        return [min(xs), min(ys), max(xs), max(ys)] if xs else []
+
+    found = [
+        pour
+        for pour in board.findall("./CopperPours/CopperPour")
+        if pour.get("NetId") == net.get("Id", "")
+        and pour.get("Lay") == layer_id
+        and len(box(pour)) == 4
+        and all(
+            abs(have - want) <= 0.01
+            for have, want in zip(box(pour), operation.box, strict=True)
+        )
+    ]
+    if len(found) != 1:
+        raise ObjectNotFoundError(
+            f"{len(found)} copper pours of net {operation.net} on {operation.layer} "
+            "have this bounding box; one is needed"
+        )
+    points = found[0].find("./Points")
+    assert points is not None
+    before = [dict(item.attrib) for item in points]
+    for item in list(points):
+        points.remove(item)
+    for point in operation.points:
+        ET.SubElement(
+            points,
+            "Point",
+            {
+                "X": f"{from_mm(point['x'], document.units):.9g}",
+                "Y": f"{from_mm(point['y'], document.units):.9g}",
+            },
+        )
+    stable = stable_id("copper-pours", document.source_type, operation.net)
+    changed_ids.append(stable)
+    target = ObjectRecord(stable_id=stable, kind="copper_pour", label=operation.net)
+    return _operation_preview(
+        index,
+        operation.kind,
+        [target],
+        [{"id": stable, "points": before}],
+        [{"id": stable, "points": [dict(item.attrib) for item in points]}],
+        document,
+    ), 1
+
+
 def _apply_set_board_outline(
     index: int,
     document: DipTraceDocument,
@@ -3611,6 +3796,8 @@ def _apply_delete_parts(
     operation: DeletePartsOperation,
     changed_ids: list[str],
 ) -> tuple[dict[str, Any], int]:
+    if document.kind == "pcb":
+        return _delete_board_parts(index, document, snapshot, operation, changed_ids)
     _require_schematic(document, "delete_parts")
     targets = _select_records(snapshot, operation.selector, {"part"})
     components = document.container.find("./Components")
@@ -3635,6 +3822,213 @@ def _apply_delete_parts(
     return _operation_preview(
         index, operation.kind, targets, before, after, document
     ), patch_count
+
+
+def _trace_end(trace: ET.Element, end: str) -> tuple[float, float, str] | None:
+    """Where a trace end is: its point and the layer of the segment that reaches it.
+
+    Equal points only: DipTrace joins two traces where their ends are the same point.
+    """
+    points = trace.findall("./Points/Point")
+    if len(points) < 2:
+        return None
+    point, segment = (points[0], points[1]) if end == "1" else (points[-1], points[-1])
+    try:
+        return float(point.get("X", "")), float(point.get("Y", "")), segment.get("Lay", "")
+    except ValueError:
+        return None
+
+
+def _delete_board_parts(
+    index: int,
+    document: DipTraceDocument,
+    snapshot: DocumentSnapshot,
+    operation: DeletePartsOperation,
+    changed_ids: list[str],
+) -> tuple[dict[str, Any], int]:
+    """Remove components from a board. Their copper goes first: a trace is never left on air.
+
+    A trace end on a pad of the part, where another trace of the net goes on, becomes a free end.
+    """
+    targets = _select_records(snapshot, operation.selector, {"component"})
+    container = document.container
+    components = container.find("./Components")
+    nets = container.findall("./Nets/Net")
+    before: list[dict[str, Any]] = []
+    after: list[dict[str, Any]] = []
+    patch_count = 0
+    for record in targets:
+        _ensure_unlocked(record, False)
+        component = _resolved_element(snapshot, record)
+        xml_id = component.get("Id", "")
+        held: set[str] = set()
+        kept: list[tuple[ET.Element, str]] = []  # ends another trace of the net goes on from
+        for net in nets:
+            traces = net.findall("./Traces/Trace")
+            for trace in traces:
+                for end in ("1", "2"):
+                    if (trace.get(f"Connected{end}"), trace.get(f"Object{end}")) != ("Pad", xml_id):
+                        continue
+                    here = _trace_end(trace, end)
+                    if here is not None and any(
+                        _trace_end(other, side) == here
+                        for other in traces
+                        if other is not trace
+                        for side in ("1", "2")
+                    ):
+                        kept.append((trace, end))
+                    else:
+                        held.add(net.findtext("./Name") or "")
+        if held:
+            names = ", ".join(sorted(held))
+            raise GeometryError(
+                f"traces of {names} end on {record.refdes}: remove that copper first",
+                object_ids=[record.stable_id],
+            )
+        for trace, end in kept:
+            for key, value in FREE.items():
+                trace.set(f"{key}{end}", value)
+            patch_count += 1
+        for net in nets:
+            pads = net.find("./Pads")
+            for item in list(pads.findall("./Item")) if pads is not None else []:
+                if item.get("Comp") == xml_id:
+                    assert pads is not None
+                    pads.remove(item)
+                    patch_count += 1
+        unpaired: list[str] = []
+        for pair in container.findall("./DifferentialPairs/DifferentialPair"):
+            points = pair.find("./PadPoints")
+            gone = [
+                point
+                for point in (points.findall("./PadPoint") if points is not None else [])
+                if xml_id in (point.get("PosComp"), point.get("NegComp"))
+            ]
+            if not gone:
+                continue
+            assert points is not None
+            for point in gone:
+                points.remove(point)
+            for number, point in enumerate(points.findall("./PadPoint")):
+                point.set("Id", str(number))
+            # its Segments name pad points by number
+            unpair_differential_pairs(container, {pair.get("PosNet", ""), pair.get("NegNet", "")})
+            unpaired.append(pair.findtext("./Name") or "")
+            patch_count += len(gone)
+        before.append({"id": record.stable_id, "refdes": record.refdes})
+        after.append({"id": record.stable_id, "deleted": True, "pad_points_removed_from": unpaired})
+        assert components is not None
+        components.remove(component)
+        changed_ids.append(record.stable_id)
+        patch_count += 1
+    return _operation_preview(
+        index, operation.kind, targets, before, after, document
+    ), patch_count
+
+
+def _apply_merge_nets(
+    index: int,
+    document: DipTraceDocument,
+    snapshot: DocumentSnapshot,
+    operation: MergeNetsOperation,
+    changed_ids: list[str],
+) -> tuple[dict[str, Any], int]:
+    """Source nets become part of the target: members, lines and every reference by net Id."""
+    container = document.container
+    nets = container.find("./Nets")
+
+    def named(name: str) -> ET.Element:
+        found = [
+            net
+            for net in (nets.findall("./Net") if nets is not None else [])
+            if (net.findtext("./Name") or "") == name
+        ]
+        if len(found) != 1:
+            error = AmbiguousSelectorError if found else ObjectNotFoundError
+            raise error(f"Net was not found exactly once: {name}")
+        if found[0].get("Locked") == "Y":
+            raise LockedObjectError(f"Net is locked: {name}")
+        return found[0]
+
+    def child(net: ET.Element, tag: str) -> ET.Element:
+        found = net.find(f"./{tag}")
+        return ET.SubElement(net, tag) if found is None else found
+
+    target = named(operation.target)
+    sources = [named(name) for name in operation.sources]
+    assert nets is not None
+    board = document.kind == "pcb"
+    members, lines, line = ("Pads", "Traces", "Trace") if board else ("Pins", "Wires", "Wire")
+    target_id = target.get("Id", "")
+    held = {tuple(sorted(item.attrib.items())) for item in child(target, members)}
+    before: list[dict[str, Any]] = []
+    patch_count = 0
+    for net in sources:
+        net_id = net.get("Id", "")
+        # copies: the writer keeps the file's text around an element and cannot re-parent one
+        items = list(child(net, members))
+        for item in items:
+            key = tuple(sorted(item.attrib.items()))
+            if key not in held:
+                held.add(key)
+                child(target, members).append(copy.deepcopy(item))
+        moved = [copy.deepcopy(element) for element in child(net, lines)]
+        new_ids: dict[str, str] = {}
+        for element in moved:
+            new_id = _next_numeric_id(child(target, lines).findall(f"./{line}"))
+            new_ids[element.get("Id", "")] = new_id
+            element.set("Id", new_id)
+            child(target, lines).append(element)
+        for element in moved:
+            for end in ("1", "2"):
+                if element.get(f"Connected{end}") != line:
+                    continue
+                joined = new_ids.get(element.get(f"Object{end}", ""))
+                if joined is None:
+                    raise EditError(
+                        f"A {line.lower()} of {net.findtext('./Name')} is attached to one the "
+                        "net does not hold",
+                        code="connectivity_conflict",
+                    )
+                element.set(f"Object{end}", joined)
+                if not board:
+                    element.set(f"Bus{end}", target_id)  # a wire end names its net there
+        for element in container.iter():
+            for attribute in ("NetId", "GndNetId"):
+                if element.get(attribute) == net_id and element.tag != "Net":
+                    element.set(attribute, target_id)
+                    patch_count += 1
+        nets.remove(net)
+        name = net.findtext("./Name") or ""
+        before.append({"net": name, members.lower(): len(items), lines.lower(): len(moved)})
+        changed_ids.append(stable_id("net", document.source_type, f"xml:{net_id}"))
+        patch_count += 1 + len(items) + len(moved)
+    # a pair is two nets: one that names a net that is gone is no pair
+    source_ids = {net.get("Id", "") for net in sources}
+    pairs = container.find("./DifferentialPairs")
+    removed_pairs: list[str] = []
+    for pair in list(pairs) if pairs is not None else []:
+        if {pair.get("PosNet"), pair.get("NegNet")} & source_ids:
+            assert pairs is not None
+            pairs.remove(pair)
+            removed_pairs.append(pair.findtext("./Name") or "")
+            patch_count += 1
+    for number, pair in enumerate(list(pairs) if pairs is not None else []):
+        pair.set("Id", str(number))
+    if board:  # the traces that came are in none of the target pair's Segments
+        unpair_differential_pairs(container, {target_id})
+    stable = stable_id("net", document.source_type, f"xml:{target_id}")
+    changed_ids.append(stable)
+    record = ObjectRecord(stable_id=stable, kind="net", label=operation.target, xml_id=target_id)
+    after = [
+        {
+            "id": stable,
+            "net": operation.target,
+            "merged": list(operation.sources),
+            "removed_differential_pairs": removed_pairs,
+        }
+    ]
+    return _operation_preview(index, operation.kind, [record], before, after, document), patch_count
 
 
 def _apply_delete_net_labels(
@@ -3724,10 +4118,13 @@ SEMANTIC_OPERATION_HANDLERS: dict[type[SemanticOperation], SemanticOperationHand
     ClearPanelizationOperation: _adapt_semantic_handler(_apply_clear_panelization),
     AddCopperPoursOperation: _adapt_semantic_handler(_apply_add_copper_pours),
     DeleteCopperPoursOperation: _adapt_semantic_handler(_apply_delete_copper_pours),
+    SetCopperPourBoundaryOperation: _adapt_semantic_handler(_apply_set_copper_pour_boundary),
     DeletePartsOperation: _adapt_semantic_handler(_apply_delete_parts),
+    MergeNetsOperation: _adapt_semantic_handler(_apply_merge_nets),
     SetBoardOutlineOperation: _adapt_semantic_handler(_apply_set_board_outline),
     DeleteNetLabelsOperation: _adapt_semantic_handler(_apply_delete_net_labels),
     ApplyTraceEditsOperation: _adapt_semantic_handler(apply_trace_edits),
+    JoinTraceEndsOperation: _adapt_semantic_handler(join_trace_ends),
 }
 for _routing_operation_type in ROUTING_OPERATION_TYPES:
     SEMANTIC_OPERATION_HANDLERS[_routing_operation_type] = _apply_routing_dispatch

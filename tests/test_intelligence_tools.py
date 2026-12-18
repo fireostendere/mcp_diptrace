@@ -222,6 +222,8 @@ def test_wired_repair_rejects_fixed_move_that_introduces_a_crossing(
             path, moves=[{"part": moved_id, "x_mm": 30.0, "y_mm": 20.0}],
         )
     assert captured.value.details["regressions"]["readability"] == {"before": 0, "after": 1}
+    named = captured.value.details["errors_after"]  # the errors themselves, not only a count
+    assert len(named) == 1 and named[0]["check_id"] and named[0]["message"]
     assert (workspace / "wired.xml").read_bytes() == document.raw_bytes
 
 

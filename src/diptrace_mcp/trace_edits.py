@@ -47,6 +47,7 @@ from .routing_compiler import (
     _validate_via_pad_clearance,
     require_routing_layer,
     resolve_copper_layer,
+    unpair_differential_pairs,
 )
 from .via_styles import resolve_via_span, validate_via_geometry
 from .xml_document import DipTraceDocument
@@ -100,6 +101,7 @@ def apply_trace_edits(
             )
         patches += count
         summary.append({"edit": number, "op": edit.op, "net": edit.net, "trace": trace_xml_id})
+    patches += _number_traces(document)
     removed, renumbered = _prune_satisfied_ratlines(document)
     preview = {
         "index": index,
@@ -172,20 +174,21 @@ def _find_run(
 
 
 def _references(net: ET.Element, trace: ET.Element) -> list[tuple[ET.Element, str]]:
-    """Trace ends of the net that DipTrace attaches to this trace."""
-    trace_id = trace.get("Id")
+    """Trace ends of the net that DipTrace attaches to this trace: Object is the net's Id,
+    SubObject the trace's Id, Point the vertex."""
+    net_id, trace_id = net.get("Id"), trace.get("Id")
     return [
         (other, end)
         for other in net.findall("./Traces/Trace")
         for end in ("1", "2")
-        if other.get(f"Connected{end}") == "Trace" and other.get(f"Object{end}") == trace_id
+        if other.get(f"Connected{end}") == "Trace"
+        and other.get(f"Object{end}") == net_id
+        and other.get(f"SubObject{end}") == trace_id
     ]
 
 
 def _reference_indices(references: list[tuple[ET.Element, str]]) -> set[int]:
-    values = (
-        other.get(f"{key}{end}", "") for other, end in references for key in ("SubObject", "Point")
-    )
+    values = (other.get(f"Point{end}", "") for other, end in references)
     return {int(value) for value in values if value.isdigit()}
 
 
@@ -198,6 +201,7 @@ def _check_run(
     low: int,
     high: int,
     removing: bool = False,
+    pair_ok: bool = False,
 ) -> None:
     """A run an edit may change. A run that is only removed may pass via marks and other copper of
     its net
@@ -212,7 +216,7 @@ def _check_run(
         for item in document.container.findall("./DifferentialPairs/DifferentialPair")
         for key in ("PosNet", "NegNet")
     }
-    if net_element.get("Id", "") in pair_nets:
+    if net_element.get("Id", "") in pair_nets and not pair_ok:
         raise GeometryError("the trace belongs to a differential pair")
     inner = [_point(document, element) for element in elements[low + 1 : high]]
     if removing:
@@ -285,7 +289,19 @@ def _replace(
         )
     trace, low, high, reverse = found
     trace_id = trace.get("Id", "")
-    _check_run(document, snapshot, net, net_element, trace, low, high, removing=new_points is None)
+    _check_run(
+        document,
+        snapshot,
+        net,
+        net_element,
+        trace,
+        low,
+        high,
+        removing=new_points is None,
+        pair_ok=isinstance(edit, RemoveTraceEdit) and edit.pair,
+    )
+    # the pair's records index the points of the trace this edit changes
+    unpair_differential_pairs(document.container, {net_element.get("Id", "")})
     references = _references(net_element, trace)
     elements = trace.findall("./Points/Point")
     container = trace.find("./Points")
@@ -296,13 +312,6 @@ def _replace(
     new = [Point(x, y) for x, y in new_points]
     if reverse:
         old, new = old[::-1], new[::-1]
-    if references and (
-        len(new) != high - low + 1 or _reference_indices(references) & {*range(low, high + 1)}
-    ):
-        raise GeometryError(
-            "another trace is attached to this trace by point index; "
-            "re-route it in DipTrace or remove the attachment first"
-        )
     for at, before, after in ((low, old[0], new[0]), (high, old[-1], new[-1])):
         if distance(before, after) <= MATCH:
             continue
@@ -340,6 +349,7 @@ def _replace(
         if distance(before, after) > MATCH:
             _set_point(document, elements[at], after)
     _renumber(trace)
+    _reattach_by_place(document, net_element, references, [trace])
     return trace_id, len(new)
 
 
@@ -400,6 +410,73 @@ def _renumber(trace: ET.Element) -> None:
         element.set("Id", str(number))
 
 
+def _reattach_by_place(
+    document: DipTraceDocument,
+    net: ET.Element,
+    attached: list[tuple[ET.Element, str]],
+    pieces: list[ET.Element],
+) -> None:
+    """Ts on a trace whose points changed: each names the vertex it now lies on.
+
+    One that lies on no vertex any more is free; join_trace_ends records it again on the copper
+    that is there when the edits are done.
+    """
+    traces = net.findall("./Traces/Trace")
+    for other, end in attached:
+        points = other.findall("./Points/Point")
+        if not points or not any(other is item for item in traces):
+            continue
+        here = _point(document, points[0] if end == "1" else points[-1])
+        found = [
+            (0 < number < len(items) - 1, piece, number)
+            for piece in pieces
+            for items in [piece.findall("./Points/Point")]
+            for number, point in enumerate(items)
+            if distance(here, _point(document, point)) <= MATCH
+        ]
+        if not found:
+            _set_end(other, end, FREE)
+            continue
+        _, piece, number = max(found, key=lambda item: item[0])
+        record = {
+            "Connected": "Trace",
+            "Object": net.get("Id", ""),
+            "SubObject": piece.get("Id", ""),
+            "Point": str(number),
+        }
+        _set_end(other, end, record)
+
+
+def _number_traces(document: DipTraceDocument) -> int:
+    """Number each net's traces in their order; the ends that name a trace follow.
+
+    DipTrace reads a trace end's SubObject as the trace's place in its net and numbers the traces
+    again when it loads the board. A gap left by a removed trace made it attach every later T to
+    the wrong trace (KVM board, 2026-12-05: a 3V3 stub drawn across four pair lines).
+    """
+    changed = 0
+    for net in document.container.findall("./Nets/Net"):
+        traces = net.findall("./Traces/Trace")
+        ids = [item.get("Id", "") for item in traces]
+        if ids == [str(number) for number in range(len(traces))]:
+            continue
+        new = {old: str(number) for number, old in enumerate(ids)}
+        for trace in traces:
+            for end in ("1", "2"):
+                named = (trace.get(f"Connected{end}"), trace.get(f"Object{end}"))
+                if named != ("Trace", net.get("Id")):
+                    continue
+                target = new.get(trace.get(f"SubObject{end}", ""))
+                if target is None:  # it named a trace that is gone
+                    _set_end(trace, end, FREE)
+                else:
+                    trace.set(f"SubObject{end}", target)
+        for number, trace in enumerate(traces):
+            trace.set("Id", str(number))
+        changed += 1
+    return changed
+
+
 def _starts_trace(element: ET.Element) -> None:
     """The point is now a trace's first: no segment ends at it."""
     if element.get("Width") is not None:
@@ -422,11 +499,7 @@ def _remove(
     whole = low == 0 and high == last
     if whole:
         references = [item for item in references if item[0] is not trace]
-    elif references:
-        raise GeometryError(
-            "another trace is attached to this trace by point index; "
-            "re-route it in DipTrace or remove the attachment first"
-        )
+    pieces = [trace]
     patches = _restore_trace_ratline(document, trace)
     if whole:
         traces.remove(trace)
@@ -456,7 +529,9 @@ def _remove(
         _starts_trace(rest_points[0])
         _renumber(rest)
         traces.insert(list(traces).index(trace) + 1, rest)
+        pieces.append(rest)
     _renumber(trace)
+    _reattach_by_place(document, net_element, references, pieces)
     return patches + high - low + 1
 
 
@@ -520,10 +595,10 @@ def _via_style(document: DipTraceDocument, snapshot: DocumentSnapshot, via: Trac
     return style_id
 
 
-def _pad_end(
+def _pad_under(
     snapshot: DocumentSnapshot, net: ObjectRecord, layer_id: str, point: Point
-) -> dict[str, str]:
-    """DipTrace's end record: the net's pad the end lies on, else a free end."""
+) -> ObjectRecord | None:
+    """The net's pad the point lies on: of several, the one with the nearest centre."""
     assert snapshot.board is not None
     pads = [
         pad
@@ -535,9 +610,16 @@ def _pad_end(
         and pad_on_layer(snapshot, pad, layer_id)
         and point_to_shape_distance(point, pad.geometry) <= MATCH
     ]
-    if not pads:
+    return min(pads, key=lambda item: distance(Point(**(item.position or {})), point), default=None)
+
+
+def _pad_end(
+    snapshot: DocumentSnapshot, net: ObjectRecord, layer_id: str, point: Point
+) -> dict[str, str]:
+    """DipTrace's end record: the net's pad the end lies on, else a free end."""
+    pad = _pad_under(snapshot, net, layer_id, point)
+    if pad is None:
         return dict(FREE)
-    pad = min(pads, key=lambda item: distance(Point(**(item.position or {})), point))
     parent = snapshot.get_object(pad.parent_id or "")
     return {
         "Connected": "Pad",

@@ -34,11 +34,7 @@ class WriteImpact:
         # fail-closed: normalized geometry derived from one XML definition can
         # change alongside unrelated passthrough XML. Charge the conservative
         # sum and disclose the possible overlap to clients.
-        return (
-            self.normalized_object_count
-            + self.structural_element_count
-            + compiler_only_count
-        )
+        return self.normalized_object_count + self.structural_element_count + compiler_only_count
 
 
 def _dump(value: BaseModel | dict[str, Any]) -> Any:
@@ -115,6 +111,15 @@ def normalized_object_map(document: DipTraceDocument) -> dict[str, Any]:
 
 
 def _element_identity(element: ET.Element) -> tuple[str, str]:
+    if element.tag == "DifferentialPair" and element.get("PosNet") and element.get("NegNet"):
+        # its Id is its place in the list and changes when an earlier pair goes:
+        # the nets make it this pair
+        return "PairNets", f"{element.get('PosNet')}:{element.get('NegNet')}"
+    if element.tag == "Trace" and (points := element.findall("./Points/Point")):
+        # its Id is its place in the net's list too: the copper makes it this trace
+        return "TraceCopper", ";".join(
+            f"{point.get('X')},{point.get('Y')},{point.get('Lay', '')}" for point in points
+        )
     for attribute in (
         "Id",
         "UniqueName",
@@ -158,8 +163,12 @@ class _ElementPathInterner:
 def _structural_element_map(
     root: ET.Element,
     paths: _ElementPathInterner,
+    order: dict[int, list[int]] | None = None,
 ) -> dict[int, Any]:
-    """Map exact local XML state and sibling order without recursive traversal."""
+    """Map exact local XML state without recursive traversal.
+
+    ``order`` gets each parent's children in order.
+    """
 
     records: dict[int, Any] = {}
     stack: list[tuple[ET.Element, int, int, int]] = [(root, 0, 0, 0)]
@@ -177,8 +186,9 @@ def _structural_element_map(
             tuple(sorted(element.attrib.items())),
             element.text,
             element.tail,
-            sibling_index,
         )
+        if order is not None:
+            order.setdefault(parent_path, []).append(path)
         sibling_counts: dict[tuple[str, tuple[str, str]], int] = {}
         children: list[tuple[ET.Element, int, int]] = []
         for child_index, child in enumerate(element):
@@ -194,6 +204,26 @@ def _structural_element_map(
     return records
 
 
+def _reordered(
+    before: dict[int, list[int]],
+    after: dict[int, list[int]],
+    was: dict[int, Any],
+    now: dict[int, Any],
+) -> set[int]:
+    """Elements whose place among the siblings that stay has changed.
+
+    A sibling added or removed before an element moves it along without changing it: only a
+    reorder of the survivors is a change of its own (the writer refuses one anyway).
+    """
+    moved: set[int] = set()
+    for parent, children in before.items():
+        stay = [path for path in children if path in now]
+        stayed = [path for path in after.get(parent, ()) if path in was]
+        if stay != stayed:
+            moved.update(stay)
+    return moved
+
+
 def _document_interpretation_changed(before: ET.Element, after: ET.Element) -> bool:
     def values(
         root: ET.Element,
@@ -206,8 +236,7 @@ def _document_interpretation_changed(before: ET.Element, after: ET.Element) -> b
                 element.get("Units"),
             )
             for element in root.iter()
-            if isinstance(element.tag, str)
-            and element.tag in {"Source", "Library"}
+            if isinstance(element.tag, str) and element.tag in {"Source", "Library"}
         ]
 
     return values(before) != values(after)
@@ -223,7 +252,8 @@ def write_impact(
 
     after_normalized = normalized_object_map(after)
     paths = _ElementPathInterner()
-    after_structural = _structural_element_map(after.root, paths)
+    after_order: dict[int, list[int]] = {}
+    after_structural = _structural_element_map(after.root, paths, after_order)
     if before is None:
         normalized_ids = set(after_normalized)
         structural_count = len(after_structural)
@@ -234,9 +264,11 @@ def write_impact(
             for key in before_normalized.keys() | after_normalized.keys()
             if before_normalized.get(key) != after_normalized.get(key)
         }
-        before_structural = _structural_element_map(before.root, paths)
+        before_order: dict[int, list[int]] = {}
+        before_structural = _structural_element_map(before.root, paths, before_order)
+        moved = _reordered(before_order, after_order, before_structural, after_structural)
         structural_count = sum(
-            before_structural.get(key) != after_structural.get(key)
+            before_structural.get(key) != after_structural.get(key) or key in moved
             for key in before_structural.keys() | after_structural.keys()
         )
         if _document_interpretation_changed(before.root, after.root):

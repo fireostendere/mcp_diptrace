@@ -117,6 +117,37 @@ def _element(snapshot: DocumentSnapshot, record: ObjectRecord) -> ET.Element:
         ) from exc
 
 
+def unpair_differential_pairs(container: ET.Element, net_ids: set[str]) -> list[str]:
+    """Leave the differential pairs of these nets as pairs of ordinary traces; returns their names.
+
+    A pair's Segments and separate-trace copies index its traces' points and its pad points, so
+    they stop being true once such a trace or pad point changes. Without them DipTrace reads the
+    pair's copper as separate traces and writes the copies again on its next save.
+    """
+    names: list[str] = []
+    for pair in container.findall("./DifferentialPairs/DifferentialPair"):
+        own = {pair.get("PosNet", ""), pair.get("NegNet", "")}
+        stale = [
+            child
+            for tag in ("Segments", "PosSeparateTraces", "NegSeparateTraces")
+            for child in pair.findall(f"./{tag}")
+        ]
+        if not own & net_ids or not any(len(child) for child in stale):
+            continue
+        for child in stale:
+            pair.remove(child)
+        for net in container.findall("./Nets/Net"):
+            if net.get("Id", "") not in own:
+                continue
+            for trace in net.findall("./Traces/Trace"):
+                trace.set("PairSeparateTrace", "-1")
+                for point in trace.findall("./Points/Point"):
+                    point.set("PairPoint", "-1")
+                    point.set("PairSubPoint", "0")
+        names.append(pair.findtext("./Name") or "")
+    return names
+
+
 def _net(snapshot: DocumentSnapshot, value: str) -> ObjectRecord:
     matches = [
         item
@@ -719,9 +750,11 @@ def _prune_satisfied_ratlines(document: DipTraceDocument) -> tuple[int, int]:
     a ratline after its endpoints become connected can create a cycle and causes the GUI
     to discard and reinitialize the complete ratline structure on import.
 
-    Trace-to-trace branches are left conservative here: only exported pad-to-pad trace
-    endpoints participate in the union-find seed.  Existing ratlines are then retained
-    in document order only when they join two previously disconnected pad groups.
+    Trace-to-trace branches are left conservative here: a trace joins the pads it ends on,
+    and free ends of one net at the same point count as joined (a route laid in two traces
+    that meet at a via); a trace that ends on the middle of another does not.  Existing
+    ratlines are then retained in document order only when they join two previously
+    disconnected pad groups.
     """
 
     ratlines = document.container.find("./Ratlines")
@@ -760,13 +793,23 @@ def _prune_satisfied_ratlines(document: DipTraceDocument) -> tuple[int, int]:
         parent[right_root] = left_root
         return True
 
+    def end(net_id: str, trace: ET.Element, side: str, point: ET.Element) -> tuple[str, str] | None:
+        if trace.get(f"Connected{side}") == "Pad":
+            pad = (trace.get(f"Object{side}", ""), trace.get(f"SubObject{side}", ""))
+            return pad if endpoint_net.get(pad) == net_id else None
+        try:  # a free end: joined to every other free end of the net at the same point
+            spot = f"{float(point.get('X', '')):.3f},{float(point.get('Y', '')):.3f}"
+        except ValueError:
+            return None
+        return parent.setdefault((f"@{net_id}", spot), (f"@{net_id}", spot))
+
     for net_id, net in nets.items():
         for trace in net.findall("./Traces/Trace"):
-            if trace.get("Connected1") != "Pad" or trace.get("Connected2") != "Pad":
+            points = trace.findall("./Points/Point")
+            if not points:
                 continue
-            left = (trace.get("Object1", ""), trace.get("SubObject1", ""))
-            right = (trace.get("Object2", ""), trace.get("SubObject2", ""))
-            if endpoint_net.get(left) == net_id and endpoint_net.get(right) == net_id:
+            left, right = end(net_id, trace, "1", points[0]), end(net_id, trace, "2", points[-1])
+            if left is not None and right is not None:
                 union(left, right)
 
     removed = 0

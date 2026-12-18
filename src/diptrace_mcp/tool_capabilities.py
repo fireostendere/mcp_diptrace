@@ -139,6 +139,7 @@ for _name in [
     "set_pin_no_connect",
     "rename_net",
     "delete_parts",
+    "merge_nets",
     "delete_net_labels",
     "route_diff_pair",
     "pipeline_source_component",

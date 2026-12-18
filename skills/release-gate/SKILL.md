@@ -62,7 +62,7 @@ dispositions it.
 - Results are paged/bounded; follow resource URIs and truncation metadata, or re-read the stored
   report with `get_findings`, rather than assuming the first 100 findings are complete.
 - Document identity is a 64-character lowercase SHA-256.
-- The server's write limits are 100 operations and 500 conservatively counted affected
+- The server's write limits are 100 operations and 50 000 conservatively counted affected
   objects/elements per write, but this gate is read-only.
 
 ## Refusals

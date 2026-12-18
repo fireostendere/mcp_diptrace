@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from diptrace_mcp.capability_model import MAX_WRITE_OBJECTS
+from diptrace_mcp import capabilities, capability_model, write_limits
 from diptrace_mcp.config import PolicyProfile, Settings
 from diptrace_mcp.errors import EditError, PolicyDeniedError
 from diptrace_mcp.scaffolding import build_pcb_document
@@ -14,6 +14,19 @@ from diptrace_mcp.xml_document import XmlEdit, sha256_bytes
 
 FIXTURES = Path(__file__).parent / "fixtures"
 MAX_BYTES = 20_000_000
+# the tests build inputs one object over the limit: the server's own limit (50 000) lies past
+# other input caps (a part has at most 10 000 pins), so they run against a small one
+MAX_WRITE_OBJECTS = 500
+
+
+@pytest.fixture(autouse=True)
+def _small_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    for module in (capabilities, write_limits):
+        monkeypatch.setattr(module, "MAX_WRITE_OBJECTS", MAX_WRITE_OBJECTS)
+
+
+def test_the_limit_is_fifty_thousand_objects() -> None:
+    assert capability_model.MAX_WRITE_OBJECTS == 50_000
 
 
 def _service(

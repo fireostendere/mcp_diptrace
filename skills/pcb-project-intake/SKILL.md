@@ -39,7 +39,7 @@ feature availability.
   root value as document evidence.
 - `get_board_model` accepts page limits from 1 through 500 and has a count-only mode; use the
   advertised byte budget instead of requesting the whole board.
-- One write transaction is limited to 100 staged operations and 500 conservatively counted affected
+- One write transaction is limited to 100 staged operations and 50 000 conservatively counted affected
   objects/elements; the count may exceed unique physical objects. This skill never opens one.
 - A SHA-256 is exactly 64 lowercase hexadecimal characters. Never substitute a path or timestamp
   for document identity.

@@ -34,6 +34,7 @@ from ..operations import (
     DeleteWireOperation,
     DisconnectPinsOperation,
     GroupComponentsOperation,
+    MergeNetsOperation,
     MoveBoardTextsOperation,
     MoveComponentsOperation,
     MoveTestpointsOperation,
@@ -850,6 +851,21 @@ class SemanticOperationsService:
         operation = DeletePartsOperation.model_validate({"selector": selector or {}})
         return self.semantic_write(operation, path, dry_run, expected_sha256, txid)
 
+    def merge_nets(
+        self,
+        target: str,
+        sources: list[str],
+        path: str | None = None,
+        dry_run: bool = True,
+        expected_sha256: str | None = None,
+        txid: str | None = None,
+        accept_checks: list[str] | None = None,
+    ) -> dict[str, Any]:
+        operation = MergeNetsOperation.model_validate(
+            {"target": target, "sources": sources, "accept_checks": accept_checks or []}
+        )
+        return self.semantic_write(operation, path, dry_run, expected_sha256, txid)
+
     def delete_net_labels(
         self,
         net: str,
@@ -1107,9 +1123,14 @@ class SemanticOperationsService:
         expected_sha256: str | None = None,
         txid: str | None = None,
         allow_locked: bool = False,
+        library_parts: bool = False,
     ) -> dict[str, Any]:
         operation = RemoveTestpointsOperation.model_validate(
-            {"selector": selector or {}, "allow_locked": allow_locked}
+            {
+                "selector": selector or {},
+                "allow_locked": allow_locked,
+                "library_parts": library_parts,
+            }
         )
         return self.semantic_write(operation, path, dry_run, expected_sha256, txid)
 
@@ -1207,6 +1228,7 @@ class SemanticOperationsService:
         expected_sha256: str | None = None,
         txid: str | None = None,
         allow_connectivity_regression: bool = False,
+        accept_overlaps: list[list[str]] | None = None,
     ) -> dict[str, Any]:
         """Stage a makepcb.edits.v1 file as one all-or-nothing semantic operation."""
         edit_file = self.context.settings.resolve_allowed_path(edits_path)
@@ -1226,6 +1248,7 @@ class SemanticOperationsService:
             {
                 "edits": payload.get("edits"),
                 "allow_connectivity_regression": allow_connectivity_regression,
+                "accept_overlaps": accept_overlaps or [],
             }
         )
         return self.semantic_write(operation, path, dry_run, expected_sha256, txid)
