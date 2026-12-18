@@ -57,7 +57,7 @@ Specifications without CAD can use `document: null`. A successful scoped report,
 native-accepted design, verified CAM, and tested hardware are different outcomes.
 
 Writes require preview, validation, current `expected_sha256`, and applicable
-post-checks. Default limits are 100 staged operations and 500 conservatively counted
+post-checks. Default limits are 100 staged operations and 50 000 conservatively counted
 affected objects/elements; runtime values win. Native roundtrip saves its input, so
 protect originals with copies. Formal operator evidence has its own attestation and
 metadata-record boundary; ordinary native opening does not require that pipeline.

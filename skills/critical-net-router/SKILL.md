@@ -43,7 +43,7 @@ feature availability.
 - `route_connection` defaults to zero vias, a 3.0 detour factor, and at most 100,000 search nodes.
 - Multi-route rip-up/retry defaults to four attempts; this remains bounded local retry, not
   push-and-shove.
-- A transaction accepts at most 100 operations and 500 conservatively counted affected
+- A transaction accepts at most 100 operations and 50 000 conservatively counted affected
   objects/elements; this can be fewer than 500 unique physical objects.
 
 The limits and defaults are implemented in
@@ -53,6 +53,25 @@ The limits and defaults are implemented in
 and
 [`write_limits.py`](https://github.com/fireostendere/mcp_diptrace/blob/d27f33e9013c6d87cf9c5478bf91f42a1ad9afa9/src/diptrace_mcp/write_limits.py).
 Runtime capabilities win.
+
+## Length matching in a pair
+
+When one line of a pair must be made longer, add the length as rounded bumps, never as kinked jogs:
+
+- A bump is three arcs of one radius (out, over the top, in again); the copper has no corner.
+- A bump is no higher than 3 x the trace width, and its parallel parts are 3 x the width apart,
+  middle to middle. So the radius is 1.5 x the width, and one bump adds at most 0.57 x 3 W.
+  A larger difference takes several equal bumps side by side.
+- The bumps stand where the difference arises (at the turn or the pads that caused it), on the
+  line that is short, and point away from the other line.
+- DipTrace stores an arc as a trace point with `Arc="Y"` at the arc's middle. Stop if the planned
+  rewrite cannot keep such points (see Refusals).
+
+Source: RAG, "High-Speed Signal Integrity: Controlled Impedance, Differential Pairs ...",
+section 2.3 "Serpentine Jog Tuning Geometry Rules"; owner's review of the fixture Rev I board,
+2026-12-15. A working generator is `wave()` and `bumps_at()` in the fixture project's
+`verification/revI-pcb-lands-20261201/preroute.py`. After the edit read
+`validate_differential_pair`; makePCB's PCB-DIFFPAIR measures arcs by their length.
 
 ## Refusals
 

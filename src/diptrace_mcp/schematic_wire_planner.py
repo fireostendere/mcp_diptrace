@@ -9,6 +9,7 @@ from .adapters import DocumentSnapshot
 from .domain import StrictModel
 from .geometry import Point, distance
 from .operations import AddWireOperation, WireEndpoint
+from .schematic_pin_geometry import resolve_document_schematic_pin_geometry
 from .services.schematic_wire_quality import (
     _existing_wire_segments,
     _intentional_wire_touches,
@@ -243,17 +244,21 @@ def plan_schematic_wire_candidate(
     """
     config = config or SchematicWirePlannerConfig()
     original_metrics = measure_schematic_wire_operation(document, snapshot, operation)
+    # Use one resolution for routing and acceptance of this candidate only.
+    pin_resolution = resolve_document_schematic_pin_geometry(document)
     cleaned_operation = clean_schematic_wire_operation(
         document,
         snapshot,
         operation,
         part_deltas=part_deltas,
         enforce_pin_escape=False,
+        pin_resolution=pin_resolution,
     )
-    cleaned_metrics = measure_schematic_wire_operation(
-        document,
-        snapshot,
-        cleaned_operation,
+    improved = cleaned_operation != operation
+    cleaned_metrics = (
+        measure_schematic_wire_operation(document, snapshot, cleaned_operation)
+        if improved
+        else original_metrics.model_copy(deep=True)
     )
 
     original = SchematicWireCandidate(
@@ -267,10 +272,6 @@ def plan_schematic_wire_candidate(
         metrics=cleaned_metrics,
     )
     feedback = _feedback(snapshot, cleaned_operation, cleaned_metrics, config)
-    improved = (
-        selected.operation.model_dump(mode="json")
-        != operation.model_dump(mode="json")
-    )
     warnings: list[str] = []
     if snapshot.schematic is None:
         warnings.append("Snapshot has no normalized schematic model; route quality is partial.")
@@ -278,7 +279,9 @@ def plan_schematic_wire_candidate(
         warnings.append(
             "Wire endpoints collapse to the same point; detour ratio is not meaningful."
         )
-    if not schematic_wire_pin_escape_satisfied(document, snapshot, cleaned_operation):
+    if not schematic_wire_pin_escape_satisfied(
+        document, snapshot, cleaned_operation, pin_resolution=pin_resolution
+    ):
         warnings.append(
             "No escape-compliant route was found: the selected wire does not leave "
             "every resolved pin away from its symbol body."
@@ -286,6 +289,7 @@ def plan_schematic_wire_candidate(
         feedback = feedback.model_copy(
             update={
                 "required": True,
+                "kind": "open_routing_corridor" if feedback.kind == "none" else feedback.kind,
                 "reasons": [
                     *feedback.reasons,
                     "Wire does not leave every resolved pin away from its symbol body.",

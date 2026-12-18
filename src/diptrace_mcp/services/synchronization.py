@@ -60,6 +60,7 @@ class SynchronizationService:
         allow_reconnect: bool = False,
         reconciliation_mode: Literal["additive", "exact"] = "additive",
         allow_locked_reconciliation: bool = False,
+        keep_routing: bool = False,
         dry_run: bool = True,
         expected_sha256: str | None = None,
         txid: str | None = None,
@@ -96,6 +97,7 @@ class SynchronizationService:
             allow_reconnect=allow_reconnect,
             reconciliation_mode=reconciliation_mode,
             allow_locked_reconciliation=allow_locked_reconciliation,
+            keep_routing=keep_routing,
         )
         response = self.semantic_write(
             plan.operation,

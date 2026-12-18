@@ -3,6 +3,30 @@
 State machine: `planned -> staged -> validated -> committed`. A transaction may move to
 `rolled_back` from an allowed state; an error moves it to `failed`.
 
+## Editing an exported design
+
+A bounded edit produces a candidate, not a release decision. Use a working copy
+and the SHA-256 of its source revision. Stop after a successful readback, a
+no-op, or a concrete refusal; do not repeat unchanged checks.
+
+- **Board:** pass one `makepcb.edits.v1` file to `apply_trace_edits`. Later
+  edits see the earlier copper. A bad edit refuses the batch. For a stored
+  routing or placement plan use `apply_plan` with its original target and
+  revision; even a dry run cannot be attached to another revision.
+- **Schematic:** call the read-only `plan_add_wire` for each intended connection.
+  If `accept_route` is false, act on the placement feedback instead of resubmitting
+  the same wire. Stage accepted operations together and preview the whole batch.
+  Pin and wire endpoints must be on the requested sheet and on the specified net.
+- **Commit:** a validated preview already has a transaction ID. Call
+  `commit_transaction(txid, expected_sha256)` once. The server authenticates the
+  source snapshot, recompiles against the current revision, checks the resulting
+  geometry and write limits again, and refuses output that differs from the
+  reviewed SHA. It does not regenerate preview artifacts at commit. A direct
+  guarded write performs both phases in one request.
+
+No edit or successful preview replaces the native roundtrip, ERC/DRC, or other
+evidence required for formal handoff and production sign-off.
+
 ## Pipeline
 
 1. `begin_transaction` records the document ID, source SHA, and immutable snapshot.

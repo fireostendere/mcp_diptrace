@@ -2,7 +2,7 @@
 
 ## Public contract
 
-DipTrace MCP currently exposes **151 registered MCP tools**. The complete public `tools/list` response is generated and frozen in:
+DipTrace MCP currently exposes **152 registered MCP tools**. The complete public `tools/list` response is generated and frozen in:
 
 `reference/mcp-tools-list.snapshot.json`
 
@@ -136,7 +136,8 @@ The public tool surface is not permission to bypass those boundaries.
 | `add_copper_pours` | Full-board four-spoke pour boundaries of one net on the named layers, optionally with a grid of free stitching vias and explicit extra vias | Copper appears only after a native refill; re-running replaces that net's stitching vias |
 | `delete_copper_pours` | Removes a net's pours (all layers or named ones) and its stitching vias | — |
 | `set_board_outline` | Replaces the outline with a straight-edged polygon | Refuses a locked outline or one that cuts off objects the current outline contains; no holes, cutouts or arcs |
-| `delete_parts` | Deletes schematic parts and their net membership | A wire left on a deleted pin is refused; delete it in the same transaction |
+| `delete_parts` | Deletes schematic parts or board components and their net membership | Schematic: a wire left on a deleted pin is refused; delete it in the same transaction. Board: copper that ends on the component's pads is refused, remove it first; a differential pair that loses a pad point is left as two ordinary traces |
+| `merge_nets` | Makes the pads or pins, traces or wires and pours of the source nets part of the target net and removes the source nets | Draws nothing: join the copper or the wires afterwards. A differential pair that names a source net is removed; on a board the target's pair is left as two ordinary traces. `accept_checks` names review checks that may count more errors after the merge (a pair that was several sections is judged as one) |
 | `delete_net_labels` | Deletes the visual labels of one net | Labels are annotations; connectivity is unchanged |
 | `run_native_check` | Starts a native DipTrace helper (`pcb_acceptance`, `schematic_acceptance`, `schematic_erc`, `xml_export`) on a SHA-checked private copy as a background job | Source or frozen-helper dispatch; needs a reviewed installed build and external-execution policy; job completion is not native acceptance |
 | `plan_add_wire` | Read-only bounded wire-candidate preview with quality and placement feedback | Existing net/endpoints and an initial path are required; inspect `accept_route` and feedback, then use `add_wire` for independently validated writes |

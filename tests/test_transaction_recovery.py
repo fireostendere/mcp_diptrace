@@ -355,3 +355,37 @@ def test_rollback_accepts_state_write_that_persisted_before_reporting_failure(
     assert rolled_back["transaction"]["status"] == "rolled_back"
     assert target.read_bytes() != committed_bytes
     assert service.transactions.read(txid).status == "rolled_back"
+
+
+def test_commit_refuses_unreviewed_output_even_for_a_valid_edit(tmp_path: Path) -> None:
+    service, target, txid, sha, source, sidecar = _validated_transaction(tmp_path)
+    record = service.transactions.read(txid)
+    replacement = [{**record.operations[0], "name": "Another sheet"}]
+    service.transactions.update(txid, operations=replacement)
+    with pytest.raises(TransactionConflictError, match="differs from the validated preview"):
+        service.commit_transaction(txid, sha)
+    assert target.read_bytes() == source
+    assert target.with_suffix(".dch.provenance.json").read_bytes() == sidecar
+    assert service.transactions.read(txid).backup_path is None
+    reviewed = service.preview_transaction(txid)["transaction"]
+    committed = service.commit_transaction(txid, sha)["transaction"]
+    assert committed["committed_sha256"] == reviewed["validation_after_preview"]["sha256"]
+
+
+def test_staging_refuses_a_changed_record_before_reusing_compilation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = _service(tmp_path)
+    service.create_document("schematic", "board.dch")
+    engine = service._semantic_engine_service
+    preview = engine.preview_transaction
+
+    def change_operations(record: Any, applied: Any) -> dict[str, Any]:
+        replacement = [{**record.operations[0], "name": "Changed during staging"}]
+        service.transactions.update(record.txid, operations=replacement)
+        return preview(record, applied)
+
+    monkeypatch.setattr(engine, "preview_transaction", change_operations)
+    with pytest.raises(TransactionConflictError, match="changed during staging"):
+        service.add_sheet("Planned", path="board.dch")
+    assert service.transactions.list()[0].status == "staged"

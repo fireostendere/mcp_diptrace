@@ -282,7 +282,14 @@ def _component_records(
                         name=pad_number or None,
                         xml_id=pad_id or None,
                         parent_id=parent,
-                        side=component.get("Side", "Top"),
+                        # a pattern pad marked Side="Bottom" is on the side opposite its part
+                        side=(
+                            {"Top": "Bottom", "Bottom": "Top"}[component.get("Side", "Top")]
+                            if library_pad is not None
+                            and library_pad.side == "Bottom"
+                            and component.get("Side", "Top") in ("Top", "Bottom")
+                            else component.get("Side", "Top")
+                        ),
                         net_id=pad.get("NetId") if pad.get("NetId") != "-1" else None,
                         locked=_bool_attr(component, "Locked"),
                         selected=_bool_attr(component, "Selected"),

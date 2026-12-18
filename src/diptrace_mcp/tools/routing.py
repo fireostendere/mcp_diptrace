@@ -76,14 +76,18 @@ def register(mcp: DipTraceFastMCP, service: DipTraceService) -> None:
         dry_run: bool = True,
         expected_sha256: str | None = None,
         txid: str | None = None,
+        allow_connectivity_regression: bool = False,
+        accept_overlaps: list[list[str]] | None = None,
     ) -> dict[str, Any]:
-        """Apply a makepcb.edits.v1 file of trace edits as one write; one bad edit refuses all."""
+        """Apply makepcb.edits.v1 trace edits in one write; accept_overlaps: may-overlap parts."""
         return service.apply_trace_edits(
             edits_path,
             path=path,
             dry_run=dry_run,
             expected_sha256=expected_sha256,
             txid=txid,
+            allow_connectivity_regression=allow_connectivity_regression,
+            accept_overlaps=accept_overlaps,
         )
 
     @mcp.tool()

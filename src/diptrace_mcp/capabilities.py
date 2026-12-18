@@ -221,7 +221,7 @@ def capability_report(
             "max_write_objects_accounting": (
                 "fail-closed sum of changed normalized objects, exact XML elements, and "
                 "compiler-only ids; the independent views can overlap, so a write may be "
-                "refused below 500 unique physical design objects"
+                f"refused below {MAX_WRITE_OBJECTS} unique physical design objects"
             ),
             "max_write_objects_exemptions": [
                 "exact conflict-checked transaction rollback",

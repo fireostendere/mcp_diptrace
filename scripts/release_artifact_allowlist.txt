@@ -383,6 +383,7 @@ src/diptrace_mcp/tools/schematic.py
 src/diptrace_mcp/tools/signal_integrity.py
 src/diptrace_mcp/tools/transactions.py
 src/diptrace_mcp/trace_edits.py
+src/diptrace_mcp/trace_joins.py
 src/diptrace_mcp/transactions.py
 src/diptrace_mcp/via_styles.py
 src/diptrace_mcp/windows_configurator.py
@@ -527,6 +528,7 @@ tests/test_pcb_routing_policy.py
 tests/test_phase4.py
 tests/test_pin_mapping.py
 tests/test_pipeline.py
+tests/test_pipeline_lcsc_fetch.py
 tests/test_pipeline_tool_guards.py
 tests/test_placement.py
 tests/test_plan_add_wire.py
@@ -539,6 +541,7 @@ tests/test_probe_pack.py
 tests/test_prompt_acceptance.py
 tests/test_provenance_registry.py
 tests/test_public_compliance.py
+tests/test_ratline_prune.py
 tests/test_record_ids_edge_coverage.py
 tests/test_record_store_base.py
 tests/test_reference_rules.py
@@ -610,6 +613,7 @@ tests/test_windows_configurator_edge_coverage.py
 tests/test_windows_installer_sources.py
 tests/test_windows_job.py
 tests/test_windows_wsl_lock_interop_probe.py
+tests/test_write_impact_shift.py
 tests/test_write_object_limit.py
 tests/test_write_path_trust_closure.py
 tests/test_xml_analysis.py

@@ -248,6 +248,32 @@ def _drc_bitmap_status(image: Any, dialog_class: str) -> str:
     return "visual_review_required"
 
 
+def _dialog_past_notices(app: Any, timeout: float, output: Path, *classes: str) -> Any:
+    """_dialog, acknowledging OK-only notices that a command shows first.
+
+    DipTrace shows "Flipped patterns detected" before some exports.
+    """
+    deadline = time.monotonic() + timeout
+    seen = 0
+    while time.monotonic() < deadline:
+        found = _visible(app, *classes)
+        if len(found) == 1:
+            return found[0]
+        for notice in _visible(app, "TFMyMessage"):
+            titles = {
+                str(c["title"]).replace("&", "").strip().casefold()
+                for c in _controls(notice)
+                if c["visible"]
+            }
+            if "ok" in titles and not titles & {"yes", "no", "cancel"}:
+                _capture(notice, output / f"export-notice-{seen}.png")
+                _dump(output / f"export-notice-{seen}.json", {"texts": _texts(notice, app)})
+                _click_caption(notice, "OK")
+                seen += 1
+        time.sleep(0.1)
+    raise HeadlessGuiError(f"Expected native dialog did not appear: {classes}")
+
+
 def _acknowledge_startup(app: Any, output: Path) -> None:
     # A private desktop may start with a graphics-backend warning. Record it;
     # acknowledging on a disposable copy cannot certify a successfully loaded design.
@@ -432,8 +458,25 @@ def _menu_owner(thread_id: int) -> int:
 def _native_export(app: Any, window: Any, output: Path, timeout: float) -> dict[str, Any]:
     import win32gui
 
+    # A notice with only OK (e.g. "Flipped patterns detected") blocks the menus;
+    # record and acknowledge it.
+    for index, notice in enumerate(_visible(app, "TFMyMessage")):
+        titles = {
+            str(c["title"]).replace("&", "").strip().casefold()
+            for c in _controls(notice)
+            if c["visible"]
+        }
+        if "ok" in titles and not titles & {"yes", "no", "cancel"}:
+            _capture(notice, output / f"export-notice-{index}.png")
+            _dump(output / f"export-notice-{index}.json", {"texts": _texts(notice, app)})
+            _click_caption(notice, "OK")
+            time.sleep(0.3)
+    for drc in _visible(app, "TForm60"):   # a DRC list that opened after its prompt was answered
+        _capture(drc, output / "export-drc-list.png")
+        _click_caption(drc, "Close")
+        time.sleep(0.3)
     _menu_command(window, _NC_DRILL_MENU)
-    drill = _dialog(app, min(timeout, 20), "TDrillForm")
+    drill = _dialog_past_notices(app, min(timeout, 30), output, "TDrillForm")
     time.sleep(0.2)
     _dump(output / "drill-controls.json", {"controls": _controls(drill)})
     _set_checked(drill, "Metric", True)
@@ -443,7 +486,7 @@ def _native_export(app: Any, window: Any, output: Path, timeout: float) -> dict[
     _click_caption(drill, "Close")
     time.sleep(0.2)
     _menu_command(window, _GERBER_X2_MENU)
-    dialog = _dialog(app, timeout, "TExpForm")
+    dialog = _dialog_past_notices(app, timeout, output, "TExpForm")
     _dump(output / "gerber-controls.json", {"controls": _controls(dialog)})
     _capture(dialog, output / "gerber-dialog.png")
     _set_checked(dialog, "Metric", True)
@@ -525,7 +568,7 @@ def _choose_combo(hwnd: int, index: int) -> None:
 
 def _native_placement(app: Any, window: Any, output: Path, timeout: float) -> None:
     _menu_command(window, _PICK_AND_PLACE_MENU)
-    dialog = _dialog(app, min(timeout, 20), "TForm54")
+    dialog = _dialog_past_notices(app, min(timeout, 30), output, "TForm54")
     time.sleep(0.2)
     _dump(output / "placement-controls.json", {"controls": _controls(dialog)})
     _capture(dialog, output / "placement-before.png")

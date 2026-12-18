@@ -201,7 +201,7 @@ def test_consolidation_removes_duplicate_generated_package_artifacts() -> None:
     prose = "\n".join(path.read_text(encoding="utf-8") for path in SKILLS_ROOT.rglob("*.md"))
     assert "500 normalized physical" not in prose
     assert "500 physical objects" not in prose
-    assert "500 conservatively counted affected" in prose
+    assert "50 000 conservatively counted affected" in prose
 
 
 def test_every_catalog_capability_is_a_registered_public_tool() -> None:
