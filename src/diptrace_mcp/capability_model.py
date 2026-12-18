@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 MAX_TRANSACTION_OPERATIONS: Final = 100
-MAX_WRITE_OBJECTS: Final = 500
+MAX_WRITE_OBJECTS: Final = 50_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -97,7 +97,8 @@ _WRITE_CAPABILITIES: dict[str, CapabilityRule] = {
     "net_class_assignment": CapabilityRule("design"),
     "copper_pour_edits": CapabilityRule("board"),
     "board_outline": CapabilityRule("board"),
-    "delete_parts": CapabilityRule("schematic"),
+    "delete_parts": CapabilityRule("design"),
+    "merge_nets": CapabilityRule("design"),
     "delete_net_labels": CapabilityRule("schematic"),
     "testpoints": CapabilityRule("board"),
     "apply_silkscreen_plan": CapabilityRule("board"),

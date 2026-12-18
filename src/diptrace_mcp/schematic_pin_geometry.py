@@ -233,13 +233,10 @@ def _absolute_geometry(
             "non-zero schematic part rotation is not applied because the live DipTrace "
             "angle convention is not yet trusted for pin geometry"
         ]
-    transform = Transform(
-        translate_x=origin.x,
-        translate_y=origin.y,
-        rotation_deg=angle,
-        mirror_x=bool(part.attributes.get("horz_flip", False)),
-        mirror_y=bool(part.attributes.get("vert_flip", False)),
-    )
+    # HorzFlip/VertFlip are not applied: DipTrace's XML gives a flipped part a component style of
+    # its own whose pins are already mirrored (KVM schematic, 2026-12-04: 104 of 104 wire ends on
+    # HorzFlip parts sit on the unmirrored position, 3 of 104 on the mirrored one).
+    transform = Transform(translate_x=origin.x, translate_y=origin.y, rotation_deg=angle)
     absolute = transform.apply_point(local)
     if not math.isclose(angle, 0.0, abs_tol=_EPS):
         warnings.append(

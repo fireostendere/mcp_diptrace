@@ -310,6 +310,13 @@ class MoveTestpointsOperation(SelectorOperation):
 class RemoveTestpointsOperation(SelectorOperation):
     kind: Literal["remove_testpoints"] = "remove_testpoints"
     allow_locked: bool = False
+    library_parts: bool = Field(
+        default=False,
+        description=(
+            "Also remove one-pad library components whose pattern name starts with TP_ "
+            "(DipTrace's own test-point library), whatever their RefDes."
+        ),
+    )
 
 
 class TracePathPoint(StrictModel):
@@ -439,6 +446,13 @@ class RemoveTraceEdit(StrictModel):
     vias: list[_EditPoint] | None = Field(
         default=None, min_length=1, max_length=10_000, description="Via positions in millimetres."
     )
+    pair: bool = Field(
+        default=False,
+        description=(
+            "The run is a differential pair's and the same write lays it again: without this a "
+            "pair's trace is refused."
+        ),
+    )
 
     @model_validator(mode="after")
     def validate_target(self) -> RemoveTraceEdit:
@@ -506,11 +520,33 @@ TraceEdit = Annotated[
 ]
 
 
+class JoinTraceEndsOperation(SemanticOperation):
+    """Record what free trace ends lie on: a pad, another trace, or the trace that runs on."""
+
+    kind: Literal["join_trace_ends"] = "join_trace_ends"
+    # no name: every net of the board
+    nets: list[Annotated[str, Field(min_length=1, max_length=200)]] = Field(
+        default_factory=list, max_length=1000
+    )
+    # a free end that stops this close (mm) to a vertex or a segment of another trace of its
+    # net, on copper that already overlaps, is moved onto it
+    snap: float = Field(default=0.0, ge=0.0, le=0.1)
+
+
 class ApplyTraceEditsOperation(SemanticOperation):
     """The edits of one makepcb.edits.v1 file; one refused edit refuses them all."""
 
     kind: Literal["apply_trace_edits"] = "apply_trace_edits"
     edits: list[TraceEdit] = Field(min_length=1, max_length=10_000)
+    # a file split into writes under the per-write limit removes in one write what a later
+    # one routes again
+    allow_connectivity_regression: bool = False
+    # pairs of parts (RefDes) whose boxes may overlap after the moves: a pattern's box takes in
+    # its courtyard and its keycap outline, which a part may stand in on purpose
+    # (lists, not tuples: a commit must dump the same as its stored preview)
+    accept_overlaps: list[Annotated[list[str], Field(min_length=2, max_length=2)]] = Field(
+        default_factory=list, max_length=64
+    )
 
 
 class DeleteTraceOperation(SelectorOperation):
@@ -661,6 +697,9 @@ class SyncSchematicToPcbOperation(SemanticOperation):
     allow_reconnect: bool = False
     reconciliation_mode: Literal["additive", "exact"] = "additive"
     allow_locked_reconciliation: bool = False
+    # Exact mode on a routed board: a changed net keeps its traces, except those that
+    # end on a pad the net no longer has.
+    keep_routing: bool = False
 
     @model_validator(mode="after")
     def validate_unique_names(self) -> SyncSchematicToPcbOperation:
@@ -901,6 +940,18 @@ class DeleteCopperPoursOperation(SemanticOperation):
     remove_stitching_vias: bool = True
 
 
+class SetCopperPourBoundaryOperation(SemanticOperation):
+    """Give one copper pour a new boundary; the copper needs a native refill."""
+
+    kind: Literal["set_copper_pour_boundary"] = "set_copper_pour_boundary"
+    net: str = Field(min_length=1, max_length=1_000)
+    layer: str = Field(min_length=1, max_length=200)
+    # the pour's present bounding box in mm (min x, min y, max x, max y): a net may hold
+    # several pours on one layer
+    box: list[float] = Field(min_length=4, max_length=4)
+    points: list[dict[str, float]] = Field(min_length=3, max_length=256)
+
+
 class SetBoardOutlineOperation(SemanticOperation):
     """Replace the board outline with a straight-edged polygon."""
 
@@ -910,6 +961,27 @@ class SetBoardOutlineOperation(SemanticOperation):
 
 class DeletePartsOperation(SelectorOperation):
     kind: Literal["delete_parts"] = "delete_parts"
+
+
+class MergeNetsOperation(SemanticOperation):
+    """Make the pins or pads, wires or traces and pours of ``sources`` part of ``target``."""
+
+    kind: Literal["merge_nets"] = "merge_nets"
+    target: str = Field(min_length=1, max_length=1_000, description="Name of the net that stays.")
+    sources: list[str] = Field(
+        min_length=1, max_length=64, description="Names of the nets that become part of it."
+    )
+    # a pair whose nets grow is judged over its whole new length: review checks named here may
+    # count more errors after the merge (the caller's decision, as accept_overlaps is)
+    accept_checks: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(
+        default_factory=list, max_length=8
+    )
+
+    @model_validator(mode="after")
+    def validate_distinct(self) -> MergeNetsOperation:
+        if len({self.target, *self.sources}) != len(self.sources) + 1:
+            raise ValueError("merge_nets names each net once")
+        return self
 
 
 class DeleteNetLabelsOperation(SemanticOperation):
@@ -945,6 +1017,7 @@ _OPERATION_TYPES: dict[str, type[SemanticOperation]] = {
     "add_differential_pair_route": AddDifferentialPairRouteOperation,
     "replace_trace": ReplaceTraceOperation,
     "apply_trace_edits": ApplyTraceEditsOperation,
+    "join_trace_ends": JoinTraceEndsOperation,
     "delete_trace": DeleteTraceOperation,
     "set_trace_width": SetTraceWidthOperation,
     "add_via": AddViaOperation,
@@ -963,7 +1036,9 @@ _OPERATION_TYPES: dict[str, type[SemanticOperation]] = {
     "clear_panelization": ClearPanelizationOperation,
     "add_copper_pours": AddCopperPoursOperation,
     "delete_copper_pours": DeleteCopperPoursOperation,
+    "set_copper_pour_boundary": SetCopperPourBoundaryOperation,
     "delete_parts": DeletePartsOperation,
+    "merge_nets": MergeNetsOperation,
     "delete_net_labels": DeleteNetLabelsOperation,
     "set_board_outline": SetBoardOutlineOperation,
 }
@@ -993,6 +1068,7 @@ OperationKind = Literal[
     "add_differential_pair_route",
     "replace_trace",
     "apply_trace_edits",
+    "join_trace_ends",
     "delete_trace",
     "set_trace_width",
     "add_via",
@@ -1011,7 +1087,9 @@ OperationKind = Literal[
     "clear_panelization",
     "add_copper_pours",
     "delete_copper_pours",
+    "set_copper_pour_boundary",
     "delete_parts",
+    "merge_nets",
     "delete_net_labels",
     "set_board_outline",
 ]

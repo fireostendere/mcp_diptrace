@@ -42,7 +42,7 @@ feature availability.
 - `candidates_per_net` is 1 through 100; the free-grid search is bounded to 5,000 candidate points.
 - The API defaults are probe diameter 1.0 mm, clearance 0.5 mm, and grid 2.54 mm. They are search
   parameters, not universal fixture rules; expose them and let the operator override them.
-- Each transaction accepts at most 100 operations and 500 conservatively counted affected
+- Each transaction accepts at most 100 operations and 50 000 conservatively counted affected
   objects/elements; this can be fewer than 500 unique physical objects.
 - All distances are millimetres regardless of root `Units`.
 

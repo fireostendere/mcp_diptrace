@@ -126,11 +126,23 @@ class DipTraceService:
             self._document_gateway,
             self._evidence_service.resolve_effective_document_trust,
         )
+        self._transaction_service = TransactionService(
+            self._service_context,
+            self._document_gateway,
+            self.transactions,
+            self.sessions,
+            self._require_current_target_sha256,
+            self._atomic_write_bytes,
+            self._invalidate_document_trust_after_write_callback,
+            self._load_and_validate_evidence_manifest,
+            self._load_and_authorize_trusted_registry_evidence,
+        )
+
         self._semantic_engine_service = SemanticEngineService(
             self._service_context,
             self._document_gateway,
             self.transactions,
-            self.preview_transaction,
+            self._transaction_service._preview_prepared,
             self.commit_transaction,
             self._load_snapshot_record,
             self._session_id_from_working,
@@ -197,18 +209,6 @@ class DipTraceService:
             self._load_and_authorize_trusted_registry_evidence,
             self._write_provenance_sidecar_callback,
             self._require_write_impact_callback,
-        )
-        self._transaction_service = TransactionService(
-            self._service_context,
-            self._document_gateway,
-            self.transactions,
-            self.sessions,
-            self._preview_semantic_operations,
-            self._require_current_target_sha256,
-            self._atomic_write_bytes,
-            self._invalidate_document_trust_after_write_callback,
-            self._load_and_validate_evidence_manifest,
-            self._load_and_authorize_trusted_registry_evidence,
         )
 
         self._delegates: tuple[object, ...] = (
@@ -746,7 +746,9 @@ class DipTraceService:
             operations,
             str(target_path),
             dry_run,
-            expected_sha256,
+            # Bind even an unconfirmed preview to the plan's revision. A write
+            # must still supply explicit caller confirmation.
+            plan.source_sha256 if dry_run else expected_sha256,
             txid,
         )
         transaction = response.get("transaction") or {}

@@ -159,10 +159,19 @@ catalog parts are required for the deliverable.
   cross-sheet nets. Keep this overview documentary: do not duplicate circuitry
   or create unintended electrical connectivity or BOM entries.
 
+## Bounded edits versus handoff
+
+For one change to an exported board or schematic, use the
+[transaction workflow](docs/TRANSACTIONS.md). Batch the requested edits, preview
+once, commit only the reviewed revision, and check the result. Stop on a no-op
+or report the specific blocker instead of replaying an unchanged plan. This
+produces a working candidate, not a stage PASS or a production release.
+
 ## PCB build order and handoff
 
-Use this gate order without skipping: electrical checks; official source
-evidence; footprint/pin-map validation; mechanics and connector datums;
+For a full PCB build or formal handoff, use this gate order without skipping:
+electrical checks; official source evidence; footprint/pin-map validation;
+mechanics and connector datums;
 datasheet-driven critical placement; two-layer-first stackup; critical then
 remaining routing; zero ratlines; Top/Bottom GND pours and distributed
 stitching; silkscreen; headless QC; native DipTrace refill/DRC; media and

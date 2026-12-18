@@ -34,6 +34,7 @@ from ..operations import (
     DeleteWireOperation,
     DisconnectPinsOperation,
     GroupComponentsOperation,
+    MergeNetsOperation,
     MoveBoardTextsOperation,
     MoveComponentsOperation,
     MoveTestpointsOperation,
@@ -678,12 +679,11 @@ class SemanticOperationsService:
         hidden_power: bool = False,
         path: str | None = None,
     ) -> dict[str, Any]:
-        from ..errors import EditError, ObjectNotFoundError
+        from ..errors import ObjectNotFoundError
         from ..schematic_wire_planner import plan_schematic_wire_candidate
         from ..semantic_compiler import (
             _require_schematic,
             _require_sheet,
-            _resolve_part,
             _schematic_net_element,
             _wire_endpoint_attributes,
         )
@@ -696,22 +696,16 @@ class SemanticOperationsService:
         _require_schematic(document, "plan_add_wire")
         _require_sheet(document, operation.sheet)
         snapshot = self.context.model_cache.get(document, live_session=target.is_live)
+        # A cache hit returns an earlier parse of these exact bytes. XML
+        # identity comparisons must use the tree that owns snapshot.elements.
+        document = snapshot.document
         net_element = _schematic_net_element(document, operation.net)
         if net_element is None:
             raise ObjectNotFoundError(f"Net was not found: {operation.net}")
         for index, endpoint in enumerate((operation.start, operation.end), 1):
-            # Reuse add_wire's identity, pin-index and net-membership validation.
-            _wire_endpoint_attributes(index, endpoint, document, snapshot, net_element)
-            element = None
-            if endpoint.type == "Pin":
-                _, element = _resolve_part(
-                    snapshot, refdes=endpoint.refdes, part_id=endpoint.part_id,
-                )
-            elif endpoint.type == "Wire":
-                assert endpoint.wire_id is not None
-                element = snapshot.elements[endpoint.wire_id]
-            if element is not None and element.get("Sheet", "0") != str(operation.sheet):
-                raise EditError("Wire endpoints must belong to the requested sheet")
+            _wire_endpoint_attributes(
+                index, endpoint, document, snapshot, net_element, operation.sheet
+            )
         plan = plan_schematic_wire_candidate(document, snapshot, operation)
         return read_success(
             snapshot.info, plan.model_dump(mode="json"),
@@ -848,6 +842,21 @@ class SemanticOperationsService:
         txid: str | None = None,
     ) -> dict[str, Any]:
         operation = DeletePartsOperation.model_validate({"selector": selector or {}})
+        return self.semantic_write(operation, path, dry_run, expected_sha256, txid)
+
+    def merge_nets(
+        self,
+        target: str,
+        sources: list[str],
+        path: str | None = None,
+        dry_run: bool = True,
+        expected_sha256: str | None = None,
+        txid: str | None = None,
+        accept_checks: list[str] | None = None,
+    ) -> dict[str, Any]:
+        operation = MergeNetsOperation.model_validate(
+            {"target": target, "sources": sources, "accept_checks": accept_checks or []}
+        )
         return self.semantic_write(operation, path, dry_run, expected_sha256, txid)
 
     def delete_net_labels(
@@ -1107,9 +1116,14 @@ class SemanticOperationsService:
         expected_sha256: str | None = None,
         txid: str | None = None,
         allow_locked: bool = False,
+        library_parts: bool = False,
     ) -> dict[str, Any]:
         operation = RemoveTestpointsOperation.model_validate(
-            {"selector": selector or {}, "allow_locked": allow_locked}
+            {
+                "selector": selector or {},
+                "allow_locked": allow_locked,
+                "library_parts": library_parts,
+            }
         )
         return self.semantic_write(operation, path, dry_run, expected_sha256, txid)
 
@@ -1206,6 +1220,8 @@ class SemanticOperationsService:
         dry_run: bool = True,
         expected_sha256: str | None = None,
         txid: str | None = None,
+        allow_connectivity_regression: bool = False,
+        accept_overlaps: list[list[str]] | None = None,
     ) -> dict[str, Any]:
         """Stage a makepcb.edits.v1 file as one all-or-nothing semantic operation."""
         edit_file = self.context.settings.resolve_allowed_path(edits_path)
@@ -1221,7 +1237,13 @@ class SemanticOperationsService:
             raise EditError("Trace edits file must contain valid UTF-8 JSON") from exc
         if not isinstance(payload, dict) or payload.get("schema") != TRACE_EDITS_SCHEMA:
             raise EditError(f"Trace edits file must be a {TRACE_EDITS_SCHEMA} object")
-        operation = ApplyTraceEditsOperation.model_validate({"edits": payload.get("edits")})
+        operation = ApplyTraceEditsOperation.model_validate(
+            {
+                "edits": payload.get("edits"),
+                "allow_connectivity_regression": allow_connectivity_regression,
+                "accept_overlaps": accept_overlaps or [],
+            }
+        )
         return self.semantic_write(operation, path, dry_run, expected_sha256, txid)
 
     def delete_trace(

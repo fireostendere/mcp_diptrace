@@ -228,8 +228,11 @@ def register(mcp: DipTraceFastMCP, service: DipTraceService) -> None:
 
     @mcp.tool(
         description=(
-            "Delete schematic parts and their net membership. Delete wires attached to "
-            "their pins in the same transaction; a wire left on a deleted pin is refused."
+            "Delete schematic parts or board components and their net membership. In a "
+            "schematic delete the wires attached to their pins in the same transaction; a wire "
+            "left on a deleted pin is refused. On a board remove the copper that ends on their "
+            "pads first; a differential pair that loses a pad point is left as two ordinary "
+            "traces."
         )
     )
     def delete_parts(

@@ -38,6 +38,13 @@ def register(mcp: DipTraceFastMCP, service: DipTraceService) -> None:
         allow_reconnect: bool = False,
         reconciliation_mode: Literal["additive", "exact"] = "additive",
         allow_locked_reconciliation: bool = False,
+        keep_routing: Annotated[
+            bool,
+            Field(
+                description="Exact mode on a routed board: nets are matched by their pads, "
+                "not names, and a changed net keeps the traces that do not end on a pad it lost."
+            ),
+        ] = False,
         dry_run: bool = True,
         expected_sha256: str | None = None,
         txid: str | None = None,
@@ -58,6 +65,7 @@ def register(mcp: DipTraceFastMCP, service: DipTraceService) -> None:
             allow_reconnect=allow_reconnect,
             reconciliation_mode=reconciliation_mode,
             allow_locked_reconciliation=allow_locked_reconciliation,
+            keep_routing=keep_routing,
             dry_run=dry_run,
             expected_sha256=expected_sha256,
             txid=txid,
@@ -76,6 +84,30 @@ def register(mcp: DipTraceFastMCP, service: DipTraceService) -> None:
         """Rename selected PCB or schematic nets with duplicate-name protection."""
         return service.rename_net(
             selector, new_name, path, dry_run, expected_sha256, txid
+        )
+
+    @mcp.tool(
+        description=(
+            "Merge PCB or schematic nets into one: the pads or pins, traces or wires and pours "
+            "of the source nets become the target net's and the source nets go. A differential "
+            "pair that names a source net is removed, and on a board the target's pair is left "
+            "as two ordinary traces. Nothing is drawn: join the copper or the wires afterwards. "
+            "accept_checks names review checks (e.g. diff_pair.max_uncoupled_length) that may "
+            "count more errors after the merge: a pair that was several is judged as one."
+        )
+    )
+    def merge_nets(
+        target: str,
+        sources: list[str],
+        path: str | None = None,
+        dry_run: bool = True,
+        expected_sha256: str | None = None,
+        txid: str | None = None,
+        accept_checks: list[str] | None = None,
+    ) -> dict[str, Any]:
+        """See the tool description."""
+        return service.merge_nets(
+            target, sources, path, dry_run, expected_sha256, txid, accept_checks
         )
 
     @mcp.tool()
@@ -325,10 +357,11 @@ def register(mcp: DipTraceFastMCP, service: DipTraceService) -> None:
         expected_sha256: str | None = None,
         txid: str | None = None,
         allow_locked: bool = False,
+        library_parts: bool = False,
     ) -> dict[str, Any]:
-        """Remove explicit standalone-pad testpoints and their net/pattern references."""
+        """Remove standalone-pad testpoints; library_parts: also one-pad TP_ library parts."""
         return service.remove_testpoints(
-            selector, path, dry_run, expected_sha256, txid, allow_locked
+            selector, path, dry_run, expected_sha256, txid, allow_locked, library_parts
         )
 
     @mcp.tool()

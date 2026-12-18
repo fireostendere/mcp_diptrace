@@ -292,10 +292,10 @@ class TestLcscFetch:
         )
         out_dir = tmp_path / "lcsc_out"
 
-        def fake_curl(url: str) -> str:
+        def fake_curl(url: str, browser: bool = True) -> str:
             if "product-detail" in url:
                 return product_html
-            if "easyeda.com/api/components" in url:
+            if "easyeda.com/api" in url:
                 return json.dumps(payload)
             return ""
 
@@ -321,7 +321,7 @@ class TestLcscFetch:
             'component_svgs/prod/aaaabbbbccccdddd1111222233334444'
         )
 
-        def fake_curl(url: str) -> str:
+        def fake_curl(url: str, browser: bool = True) -> str:
             if "duckduckgo" in url:
                 return ddg_html
             if "product-detail" in url:
@@ -342,7 +342,7 @@ class TestLcscFetch:
         payload = self._easyeda_payload()
         product_html = "component_svgs/prod/" + "a" * 32
 
-        def fake_curl(url: str) -> str:
+        def fake_curl(url: str, browser: bool = True) -> str:
             if "duckduckgo" in url:
                 return "no results here"
             if "product-detail" in url:
@@ -376,7 +376,7 @@ class TestLcscFetch:
             'component_svgs/prod/' + "a" * 32
         )
 
-        def fake_curl(url: str) -> str:
+        def fake_curl(url: str, browser: bool = True) -> str:
             if "product-detail" in url:
                 return product_html
             if "easyeda.com" in url:
@@ -395,7 +395,7 @@ class TestLcscFetch:
         payload = self._easyeda_payload()
         product_html = 'component_svgs/prod/' + "b" * 32
 
-        def fake_curl(url: str) -> str:
+        def fake_curl(url: str, browser: bool = True) -> str:
             if "product-detail" in url:
                 return product_html
             if "easyeda.com" in url:
@@ -412,29 +412,12 @@ class TestLcscFetch:
         assert result["datasheet"] is None
         assert len(downloads) == 0
 
-    def test_bad_json_skipped(
+    def test_bad_json_is_refused(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """If first UUID returns bad JSON, loop continues to next."""
-        payload = self._easyeda_payload()
-        product_html = (
-            'component_svgs/prod/' + "a" * 32
-            + ' component_svgs/prod/' + "b" * 32
-        )
-        calls = {"n": 0}
-
-        def fake_curl(url: str) -> str:
-            if "product-detail" in url:
-                return product_html
-            if "easyeda.com" in url:
-                calls["n"] += 1
-                if calls["n"] == 1:
-                    return "NOT JSON"
-                return json.dumps(payload)
-            return ""
-
-        monkeypatch.setattr(pipeline, "_curl", fake_curl)
+        """The product endpoint is the one source: an answer that is no JSON gives no footprint."""
+        monkeypatch.setattr(pipeline, "_curl", lambda url, browser=True: "NOT JSON")
         monkeypatch.setattr(pipeline, "_download", lambda u, d: None)
 
-        result = pipeline.lcsc_fetch("C77777", str(tmp_path / "o"))
-        assert result["code"] == "C77777"
+        with pytest.raises(ValueError, match="no combined EasyEDA document"):
+            pipeline.lcsc_fetch("C77777", str(tmp_path / "o"))

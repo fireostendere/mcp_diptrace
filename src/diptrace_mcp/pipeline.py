@@ -5,11 +5,11 @@ Each function is self-contained and takes explicit paths + parameters.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import json
 import re
 import subprocess
-import time
 import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
@@ -40,26 +40,23 @@ def lcsc_fetch(mpn_or_code: str, output_dir: str) -> dict[str, Any]:
     else:
         code = query
 
-    # product page -> uuids
-    html = _curl(f"https://www.lcsc.com/product-detail/{code}.html")
-    uuids = list(dict.fromkeys(re.findall(r"component_svgs/prod/([a-f0-9]{32})", html)))
-    pdf_m = re.search(r'"pdfUrl":"(https://datasheet\.lcsc\.com/[^"]+)"', html)
-
-    # EasyEDA API: pick combined doc (has packageDetail)
+    # EasyEDA's product endpoint returns the combined document (symbol + packageDetail)
+    # by LCSC code;
+    # the lcsc.com product page no longer lists component uuids.
     payload = None
-    for uuid in uuids:
-        raw = _curl(f"https://easyeda.com/api/components/{uuid}")
-        try:
-            d = json.loads(raw)
-        except json.JSONDecodeError:
-            continue
-        r = d.get("result") or {}
-        if r.get("packageDetail"):
-            payload = d
-            break
-        time.sleep(0.3)
-    if payload is None:
+    url = f"https://easyeda.com/api/products/{code}/components?version=6.4.19.5"
+    with contextlib.suppress(json.JSONDecodeError):
+        payload = json.loads(_curl(url, browser=False))
+    if not ((payload or {}).get("result") or {}).get("packageDetail"):
         raise ValueError(f"{code}: no combined EasyEDA document found")
+
+    # the datasheet is a convenience: a blocked product page must not lose the footprint
+    pdf_m = None
+    try:
+        html = _curl(f"https://www.lcsc.com/product-detail/{code}.html")
+        pdf_m = re.search(r'"pdfUrl":"(https://datasheet\.lcsc\.com/[^"]+)"', html)
+    except subprocess.CalledProcessError:
+        pass
 
     json_path = out / f"{code}.json"
     json_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
@@ -67,8 +64,12 @@ def lcsc_fetch(mpn_or_code: str, output_dir: str) -> dict[str, Any]:
     pdf_path = None
     if pdf_m:
         pdf_path = out / f"{code}.pdf"
-        _download(pdf_m.group(1), pdf_path)
+        try:
+            _download(pdf_m.group(1), pdf_path)
+        except subprocess.CalledProcessError:
+            pdf_path = None
 
+    assert payload is not None  # checked above
     result = payload["result"]
     pin_count = sum(1 for s in result["dataStr"]["shape"] if s.startswith("P~"))
     pad_count = sum(
@@ -86,9 +87,11 @@ def lcsc_fetch(mpn_or_code: str, output_dir: str) -> dict[str, Any]:
     }
 
 
-def _curl(url: str) -> str:
+def _curl(url: str, browser: bool = True) -> str:
+    # EasyEDA's API answers 403 to a bare "Mozilla/5.0"; it gets curl's own agent.
+    agent = ["-A", "Mozilla/5.0"] if browser else []
     r = subprocess.run(
-        ["curl", "-g", "-sS", "-L", "-m", "40", "-A", "Mozilla/5.0", "--", url],
+        ["curl", "-g", "-sS", "-L", "-m", "40", *agent, "--", url],
         capture_output=True,
         text=True,
         check=True,
@@ -125,6 +128,137 @@ def _jlc_search(query: str) -> str | None:
     except Exception:
         pass
     return None
+
+
+_EASYEDA_UNIT_MM = 0.254  # EasyEDA standard footprints count in 10 mil
+
+
+def easyeda_pattern_library(json_paths: list[str], output_path: str) -> dict[str, Any]:
+    """Write the footprints of downloaded EasyEDA documents as one DipTrace pattern library.
+
+    A ready footprint is carried over, not redrawn: pad centres, sizes, numbers, holes and
+    the silk tracks. Y is flipped (EasyEDA counts down, DipTrace up) and the pads' middle
+    becomes the origin. A pad shape DipTrace has no word for is refused, never guessed.
+    PatternStyle is the LCSC code, so a component mapping can name it.
+    """
+    library = ET.Element(
+        "Library",
+        {"Type": "DipTrace-PatternLibrary", "Name": "LCSC", "Version": "5.3.0.3", "Units": "mm"},
+    )
+    styles_el = ET.SubElement(library, "PadStyles")
+    patterns_el = ET.SubElement(library, "Patterns")
+    styles: dict[tuple[Any, ...], str] = {}
+    report = []
+
+    def num(value: float) -> str:
+        return f"{round(value, 4):g}"
+
+    def style_of(code: str, kind: str, width: float, height: float, hole: float) -> str:
+        key = (kind, round(width, 4), round(height, 4), round(hole, 4))
+        if key not in styles:
+            name = styles[key] = f"{code}_{len(styles)}"
+            attrs = {"Name": name, "Type": "Through" if hole else "Surface"}
+            if hole:
+                attrs.update({"HoleType": "Round", "Hole": num(hole)})
+            style = ET.SubElement(styles_el, "PadStyle", attrs)
+            stack = {"Shape": kind, "Width": num(width), "Height": num(height)}
+            if kind == "Rectangle":
+                stack["Corner"] = "0"
+            ET.SubElement(style, "MainStack", stack)
+        return styles[key]
+
+    for path in json_paths:
+        result = json.loads(Path(path).read_text(encoding="utf-8"))["result"]
+        package = result["packageDetail"]
+        code = str((result.get("lcsc") or {}).get("number") or Path(path).stem)
+        pads = []
+        tracks = []
+        for shape in package["dataStr"]["shape"]:
+            f = shape.split("~")
+            if f[0] == "PAD":
+                kind, x, y, w, h = f[1], float(f[2]), float(f[3]), float(f[4]), float(f[5])
+                hole, rot = float(f[9] or 0), float(f[11] or 0)
+                slot = float(f[13] or 0) if len(f) > 13 else 0.0
+                if slot:
+                    raise DocumentError(f"{code}: pad {f[8]} has a slotted hole; not converted")
+                # an exposed pad drawn as a polygon: only a plain box is taken
+                if kind == "POLYGON":
+                    pts = [float(v) for v in f[10].split()]
+                    xs, ys = pts[0::2], pts[1::2]
+                    corners = {(round(px, 3), round(py, 3)) for px, py in zip(xs, ys, strict=True)}
+                    box = {
+                        (round(a, 3), round(b, 3))
+                        for a in (min(xs), max(xs))
+                        for b in (min(ys), max(ys))
+                    }
+                    if corners != box:
+                        raise DocumentError(f"{code}: pad {f[8]} is a free polygon; not converted")
+                    kind, w, h, rot = "RECT", max(xs) - min(xs), max(ys) - min(ys), 0.0
+                if rot % 90:
+                    raise DocumentError(
+                        f"{code}: pad {f[8]} is turned {rot} degrees; not converted"
+                    )
+                if rot % 180:
+                    w, h = h, w
+                word = {"RECT": "Rectangle", "OVAL": "Obround", "ELLIPSE": "Ellipse"}.get(kind)
+                if word is None:
+                    raise DocumentError(f"{code}: pad shape {kind!r} is not converted")
+                pads.append((f[8], x, y, w, h, hole * 2, word))
+            elif f[0] == "TRACK" and f[2] == "3":
+                pts = [float(v) for v in f[4].split()]
+                tracks.append((float(f[1]), list(zip(pts[0::2], pts[1::2], strict=False))))
+        if not pads:
+            raise DocumentError(f"{code}: the EasyEDA document has no pads")
+        cx = (min(p[1] for p in pads) + max(p[1] for p in pads)) / 2
+        cy = (min(p[2] for p in pads) + max(p[2] for p in pads)) / 2
+        u = _EASYEDA_UNIT_MM
+
+        def at(
+            x: float, y: float, cx: float = cx, cy: float = cy, u: float = u
+        ) -> tuple[float, float]:
+            return (x - cx) * u, -(y - cy) * u
+
+        width = (max(p[1] + p[3] / 2 for p in pads) - min(p[1] - p[3] / 2 for p in pads)) * u
+        height = (max(p[2] + p[4] / 2 for p in pads) - min(p[2] - p[4] / 2 for p in pads)) * u
+        through = any(p[5] for p in pads)
+        pattern = ET.SubElement(
+            patterns_el, "Pattern",
+            {"PatternStyle": code, "Mounting": "Through" if through else "SMD", "Width": num(width),
+             "Height": num(height), "Orientation": "0", "Type": "Free"},
+        )
+        ET.SubElement(pattern, "Name").text = str(package.get("title") or code)
+        origin = {"X": "0", "Y": "0", "Cross": "Y", "Circle": "Y"}
+        ET.SubElement(pattern, "Origin", {**origin, "Common": "Hide", "Courtyard": "Show"})
+        pads_el = ET.Element("Pads")
+        first = ""
+        for index, (number, x, y, w, h, hole, word) in enumerate(pads):
+            style = style_of(code, word, w * u, h * u, hole * u)
+            first = first or style
+            px, py = at(x, y)
+            pad = ET.SubElement(
+                pads_el, "Pad",
+                {"Id": str(index), "Style": style, "X": num(px), "Y": num(py), "Angle": "0",
+                 "Locked": "N", "Side": "Top"},
+            )
+            ET.SubElement(pad, "Number").text = number
+        ET.SubElement(pattern, "DefPad", {"Style": first})
+        pattern.append(pads_el)
+        shapes = ET.SubElement(pattern, "Shapes")
+        for index, (line, points) in enumerate(tracks):
+            shape = ET.SubElement(
+                shapes, "Shape",
+                {"Id": str(index), "Type": "Polyline", "Locked": "N", "Layer": "Top Silk",
+                 "LineWidth": num(max(line * u, 0.12)), "AllLayers": "N"},
+            )
+            points_el = ET.SubElement(shape, "Points")
+            for x, y in points:
+                px, py = at(x, y)
+                ET.SubElement(points_el, "Point", {"X": num(px), "Y": num(py)})
+        report.append({"code": code, "name": package.get("title"), "pads": len(pads),
+                       "width": round(width, 3), "height": round(height, 3)})
+    ET.indent(library)
+    Path(output_path).write_bytes(ET.tostring(library, encoding="utf-8", xml_declaration=True))
+    return {"library": output_path, "patterns": report}
 
 
 # ---------------------------------------------------------------------------

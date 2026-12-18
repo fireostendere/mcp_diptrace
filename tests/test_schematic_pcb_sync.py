@@ -739,3 +739,253 @@ def test_sync_keeps_existing_components_out_of_auto_placement() -> None:
     assert {
         item.refdes: (f"{item.x:g}", f"{item.y:g}") for item in plan.operation.components
     } == {refdes: (f"{float(x):g}", f"{float(y):g}") for refdes, (x, y) in placed.items()}
+
+
+def test_sync_joins_nets_through_hierarchy_blocks() -> None:
+    """A block's pin and its connector in the block's sheet are one net; neither is a footprint."""
+    source = _load("schematic.xml")
+    root = ET.fromstring(source.raw_bytes)
+    library = root.find("./Library")
+    parts = root.find("./Schematic/Components")
+    vcc = root.find("./Schematic/Nets/Net[Name='VCC']")
+    signal = root.find("./Schematic/Nets/Net[Name='SIGNAL']")
+    assert library is not None and parts is not None and vcc is not None and signal is not None
+    components = ET.SubElement(library, "Components")
+    block_lib = ET.SubElement(
+        ET.SubElement(components, "Component", {"ComponentStyle": "CompTypeBlock"}),
+        "Part", {"Id": "0", "RefDes": "Block", "PartType": "Hierarchy Block", "Int1": "1"},
+    )
+    ET.SubElement(ET.SubElement(block_lib, "Pins"), "Pin", {"Id": "0", "PadId": "11"})
+    ET.SubElement(
+        ET.SubElement(components, "Component", {"ComponentStyle": "CompTypeConn"}),
+        "Part", {"Id": "0", "RefDes": "HConnector", "PartType": "Hierarchy Connector"},
+    )
+    for part_id, style, refdes, net in (
+        ("10", "CompTypeBlock", "Block1", vcc),
+        ("11", "CompTypeConn", "HConnector1", signal),
+    ):
+        part = ET.SubElement(
+            parts, "Part",
+            {"Id": part_id, "ComponentStyle": style, "ComponentPart": "0", "PartNumber": "0",
+             "Sheet": "1" if refdes == "HConnector1" else "0"},
+        )
+        ET.SubElement(part, "RefDes").text = refdes
+        ET.SubElement(ET.SubElement(part, "Pins"), "Pin", {"NetId": net.get("Id", "")})
+        pins = net.find("./Pins")
+        assert pins is not None
+        ET.SubElement(pins, "Item", {"Part": part_id, "Pin": "0"})
+    schematic = DipTraceDocument.from_bytes(source.path, ET.tostring(root))
+    pcb = DipTraceDocument.from_bytes(Path("board.dip"), build_pcb_document())
+    flat = build_sync_plan(
+        _load("schematic.xml"), pcb, mappings=_mapping(),
+        pattern_documents=[_load("pattern_library.xml")],
+    )
+    plan = build_sync_plan(
+        schematic, pcb, mappings=_mapping(),
+        pattern_documents=[_load("pattern_library.xml")],
+    )
+    assert [item.refdes for item in plan.operation.components] == ["R1", "U1"]
+
+    def pads(nets: list, name: str) -> set[tuple[str, str]]:
+        return {(e.refdes, e.pad_number) for net in nets if net.name == name for e in net.endpoints}
+
+    assert "SIGNAL" not in {net.name for net in plan.operation.nets}
+    assert pads(plan.operation.nets, "VCC") == (
+        pads(flat.operation.nets, "VCC") | pads(flat.operation.nets, "SIGNAL")
+    )
+    assert any("2 hierarchy block/connector part(s)" in warning for warning in plan.warnings)
+
+
+def test_exact_sync_keeping_routing_keeps_static_vias_board_net_names_and_live_traces() -> None:
+    """A routed board against a newer schematic: only the copper of what left the net goes."""
+    schematic = _load("schematic.xml")
+    root = ET.fromstring(_synced_pcb_with_extras().raw_bytes)
+    components = root.find("./Board/Components")
+    vcc = root.find("./Board/Nets/Net[Name='VCC']")
+    assert components is not None and vcc is not None
+    vcc.find("./Name").text = "OLD_VCC"  # type: ignore[union-attr]  # an older revision's name
+    via = ET.SubElement(
+        components,
+        "Component",
+        {"Id": "3", "UpdateId": "103", "Type": "Via", "PatternStyle": "PatType0",
+         "X": "12", "Y": "12", "Side": "Top", "Locked": "N", "Selected": "N"},
+    )
+    ET.SubElement(via, "RefDes").text = "StaticVia1"
+    ET.SubElement(ET.SubElement(via, "Pads"), "Pad", {"Id": "0", "Number": "1"})
+    ET.SubElement(vcc.find("./Pads"), "Item", {"Comp": "3", "Pad": "0"})  # type: ignore[arg-type]
+    traces = vcc.find("./Traces")
+    assert traces is not None
+    for trace_id, comp in (("1", "3"), ("2", "2")):  # to the via; to the part that is gone
+        trace = ET.SubElement(
+            traces,
+            "Trace",
+            {"Id": trace_id, "Locked": "N", "Connected1": "None", "Connected2": "Pad",
+             "Object2": comp, "SubObject2": "0"},
+        )
+        points = ET.SubElement(trace, "Points")
+        ET.SubElement(points, "Point", {"X": "10", "Y": "10", "Layer": "0"})
+        x = "12" if comp == "3" else "30"
+        ET.SubElement(points, "Point", {"X": x, "Y": "12", "Layer": "0"})
+    pcb = DipTraceDocument.from_bytes(
+        Path("board.dip"), ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    )
+    plan = build_sync_plan(
+        schematic,
+        pcb,
+        mappings=_mapping(),
+        pattern_documents=[_load("pattern_library.xml")],
+        reconciliation_mode="exact",
+        keep_routing=True,
+    )
+    after = ET.fromstring(apply_semantic_operations(pcb, [plan.operation]).raw_bytes)
+    assert {
+        item.findtext("./RefDes") for item in after.findall("./Board/Components/Component")
+    } == {"R1", "U1", "StaticVia1"}
+    assert {item.findtext("./Name") for item in after.findall("./Board/Nets/Net")} == {
+        "OLD_VCC",
+        "SIGNAL",
+    }
+    kept = after.find("./Board/Nets/Net[Name='OLD_VCC']")
+    assert kept is not None
+    assert kept.find("./Pads/Item[@Comp='3']") is not None
+    ends = [trace.get("Object2") for trace in kept.findall("./Traces/Trace")]
+    # the trace to the part that is gone stays, its end free: a line through a removed
+    # protection array is still the line, and a stub is the cleanup's to prune
+    assert "3" in ends and "2" not in ends
+    assert [
+        trace.get("Connected2") for trace in kept.findall("./Traces/Trace[@Id='2']")
+    ] == ["Free"]
+
+
+def test_keep_routing_leaves_a_flow_through_pad_on_its_net() -> None:
+    """The symbol of a protection array draws one pin per line; the far pad is the same line."""
+    from diptrace_mcp.synchronization import _name_nets_by_board_pads
+
+    root = ET.fromstring(_synced_pcb_with_extras().raw_bytes)
+    vcc = root.find("./Board/Nets/Net[Name='VCC']")
+    assert vcc is not None
+    first = vcc.find("./Pads/Item")
+    assert first is not None
+    comp_id = first.get("Comp", "")
+    component = root.find(f"./Board/Components/Component[@Id='{comp_id}']")
+    assert component is not None
+    refdes = component.findtext("./RefDes") or ""
+    drawn_pad = next(
+        pad for pad in component.findall("./Pads/Pad") if pad.get("Id") == first.get("Pad")
+    )
+    ET.SubElement(component.find("./Pads"), "Pad", {"Id": "77", "Number": "77"})  # type: ignore[arg-type]
+    ET.SubElement(vcc.find("./Pads"), "Item", {"Comp": comp_id, "Pad": "77"})  # type: ignore[arg-type]
+    # a pad joined inside the part is on the net by its NetId alone
+    ET.SubElement(
+        component.find("./Pads"),  # type: ignore[arg-type]
+        "Pad",
+        {"Id": "78", "Number": "78", "NetId": vcc.get("Id", "")},
+    )
+    pcb = DipTraceDocument.from_bytes(
+        Path("board.dip"), ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    )
+    number = drawn_pad.get("Number") or drawn_pad.get("Id") or ""
+    nets = [{"name": "RENAMED", "endpoints": [{"refdes": refdes, "pad_number": number}]}]
+    _name_nets_by_board_pads(pcb, nets, {}, {(refdes.casefold(), number.casefold())})
+    assert nets[0]["name"] == "VCC"
+    assert {"refdes": refdes, "pad_number": "77"} in nets[0]["endpoints"]
+    assert {"refdes": refdes, "pad_number": "78"} in nets[0]["endpoints"]
+
+    # a pin the symbol draws and leaves open is not a flow-through pad: it leaves the net
+    nets = [{"name": "RENAMED", "endpoints": [{"refdes": refdes, "pad_number": number}]}]
+    _name_nets_by_board_pads(
+        pcb,
+        nets,
+        {},
+        {(refdes.casefold(), pad) for pad in (number.casefold(), "77", "78")},
+    )
+    assert len(nets[0]["endpoints"]) == 1
+
+
+def test_sync_service_accepts_new_parts_that_are_not_placed_yet(tmp_path: Path) -> None:
+    """New parts arrive on top of each other; the placement that follows sorts them out."""
+    schematic_path = tmp_path / "schematic.dch"
+    pcb_path = tmp_path / "board.dip"
+    pattern_path = tmp_path / "patterns.lib"
+    shutil.copy2(FIXTURES / "schematic.xml", schematic_path)
+    shutil.copy2(FIXTURES / "pattern_library.xml", pattern_path)
+    pcb_path.write_bytes(build_pcb_document())
+    service = DipTraceService(
+        Settings(
+            workspace=tmp_path,
+            allowed_roots=(tmp_path,),
+            state_dir=tmp_path / ".state",
+            max_document_bytes=MAX_BYTES,
+        )
+    )
+    response = service.sync_schematic_to_pcb(
+        str(schematic_path),
+        str(pcb_path),
+        component_mappings=[
+            item.model_copy(update={"x": 5.0, "y": 5.0}).model_dump() for item in _mapping()
+        ],
+        pattern_library_paths=[str(pattern_path)],
+        dry_run=True,
+    )
+    assert response["ok"] is True
+
+
+def test_keep_routing_moves_a_trace_with_the_two_pads_it_joins() -> None:
+    """A net the new schematic splits in two: each half keeps the trace between its own pads."""
+    schematic = _load("schematic.xml")
+    empty = DipTraceDocument.from_bytes(Path("board.dip"), build_pcb_document())
+    plan = build_sync_plan(
+        schematic, empty, mappings=_mapping(), pattern_documents=[_load("pattern_library.xml")]
+    )
+    root = ET.fromstring(apply_semantic_operations(empty, [plan.operation]).document.raw_bytes)
+    nets = root.find("./Board/Nets")
+    big = root.find("./Board/Nets/Net[Name='VCC']")
+    signal = root.find("./Board/Nets/Net[Name='SIGNAL']")
+    assert nets is not None and big is not None and signal is not None
+    big.find("./Name").text = "BIG"  # type: ignore[union-attr]
+    halves = [
+        [(item.get("Comp", ""), item.get("Pad", "")) for item in net.findall("./Pads/Item")]
+        for net in (big, signal)
+    ]
+    assert all(len(half) == 2 for half in halves)
+    for item in signal.findall("./Pads/Item"):
+        big.find("./Pads").append(item)  # type: ignore[union-attr]
+    nets.remove(signal)
+    for comp, pad in halves[1]:
+        placed = root.find(f"./Board/Components/Component[@Id='{comp}']/Pads/Pad[@Id='{pad}']")
+        assert placed is not None
+        placed.set("NetId", big.get("Id", ""))
+    traces = big.find("./Traces")
+    assert traces is not None
+    for trace_id, ((comp_a, pad_a), (comp_b, pad_b)) in enumerate(halves):
+        trace = ET.SubElement(
+            traces,
+            "Trace",
+            {"Id": str(trace_id), "Locked": "N", "Connected1": "Pad", "Object1": comp_a,
+             "SubObject1": pad_a, "Connected2": "Pad", "Object2": comp_b, "SubObject2": pad_b},
+        )
+        points = ET.SubElement(trace, "Points")
+        ET.SubElement(points, "Point", {"X": "1", "Y": str(trace_id), "Layer": "0"})
+        ET.SubElement(points, "Point", {"X": "9", "Y": str(trace_id), "Layer": "0"})
+    pcb = DipTraceDocument.from_bytes(
+        Path("board.dip"), ET.tostring(root, encoding="utf-8", xml_declaration=True)
+    )
+    exact = build_sync_plan(
+        schematic,
+        pcb,
+        mappings=_mapping(),
+        pattern_documents=[_load("pattern_library.xml")],
+        reconciliation_mode="exact",
+        allow_reconnect=True,
+        keep_routing=True,
+    )
+    after = ET.fromstring(apply_semantic_operations(pcb, [exact.operation]).raw_bytes)
+    found = after.findall("./Board/Nets/Net")
+    assert len(found) == 2
+    for net in found:
+        pads = {(item.get("Comp"), item.get("Pad")) for item in net.findall("./Pads/Item")}
+        [trace] = net.findall("./Traces/Trace")
+        assert {
+            (trace.get("Object1"), trace.get("SubObject1")),
+            (trace.get("Object2"), trace.get("SubObject2")),
+        } == pads
