@@ -79,10 +79,7 @@ def register(mcp: DipTraceFastMCP, service: DipTraceService) -> None:
         allow_connectivity_regression: bool = False,
         accept_overlaps: list[list[str]] | None = None,
     ) -> dict[str, Any]:
-        """Apply a makepcb.edits.v1 file of trace edits as one write; one bad edit refuses all.
-
-        accept_overlaps names pairs of parts (RefDes) whose boxes may overlap after a move.
-        """
+        """Apply makepcb.edits.v1 trace edits in one write; accept_overlaps: may-overlap parts."""
         return service.apply_trace_edits(
             edits_path,
             path=path,

@@ -325,20 +325,20 @@ def _name_nets_by_board_pads(
             named[index] = name
     board_names = {name.casefold() for name in board}
     used = {name.casefold() for name in named.values()}
-    for index, net in enumerate(nets):
+    for index, spec in enumerate(nets):
         if index in named:
-            net["name"] = named[index]
+            spec["name"] = named[index]
             parts_here = {refdes for refdes, _ in wanted[index]}
-            net["endpoints"].extend(
+            spec["endpoints"].extend(
                 {"refdes": spelled[pad][0], "pad_number": spelled[pad][1]}
                 for pad in sorted(board[named[index]] - wanted[index])
                 if pad not in drawn and pad[0] in parts_here
             )
             continue
-        name = net["name"]
+        name = spec["name"]
         while name.casefold() in board_names or name.casefold() in used:
             name += "_S"
-        net["name"] = name
+        spec["name"] = name
         used.add(name.casefold())
 
 

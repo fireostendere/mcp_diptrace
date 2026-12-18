@@ -2480,7 +2480,9 @@ def _apply_sync_schematic_to_pcb(
                     if operation.keep_routing and len(ends) == 1 and None not in ends:
                         # both pads left for one net together: their trace goes with them
                         # a copy: the document refuses the same element under a new parent
-                        moving.setdefault(ends.pop(), []).append(copy.deepcopy(trace))
+                        end_pad = ends.pop()
+                        assert end_pad is not None
+                        moving.setdefault(end_pad, []).append(copy.deepcopy(trace))
                         continue
                     removed_traces += 1
             net_id = target_net.get("Id", "")

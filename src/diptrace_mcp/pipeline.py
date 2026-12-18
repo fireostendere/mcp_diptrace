@@ -69,6 +69,7 @@ def lcsc_fetch(mpn_or_code: str, output_dir: str) -> dict[str, Any]:
         except subprocess.CalledProcessError:
             pdf_path = None
 
+    assert payload is not None  # checked above
     result = payload["result"]
     pin_count = sum(1 for s in result["dataStr"]["shape"] if s.startswith("P~"))
     pad_count = sum(

@@ -1,6 +1,6 @@
 {
-  "canonical_descriptor_bytes": 114483,
-  "canonical_descriptor_sha256": "8db331ed2b6d34324aa2311d53a73babfa75b6364cb3ce291435573f7351fb6a",
+  "canonical_descriptor_bytes": 114299,
+  "canonical_descriptor_sha256": "a60b813674ead779b0ecaad9a05461b8c8fe430bf265a455fd83a7e7adc7cd29",
   "format_version": 1,
   "tool_count": 152,
   "tools": [
@@ -979,7 +979,7 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Apply a makepcb.edits.v1 file of trace edits as one write; one bad edit refuses all.\n\n        accept_overlaps names pairs of parts (RefDes) whose boxes may overlap after a move. dry_run=true only previews; write with dry_run=false after reviewing it, passing its expected_sha256.",
+      "description": "Apply makepcb.edits.v1 trace edits in one write; accept_overlaps: may-overlap parts. dry_run=true only previews; write with dry_run=false after reviewing it, passing its expected_sha256.",
       "inputSchema": {
         "properties": {
           "accept_overlaps": {
@@ -4671,7 +4671,7 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Remove explicit standalone-pad testpoints and their net/pattern references.\n\n        library_parts: also one-pad library components whose pattern name starts with TP_. Distances are mm, regardless of the document Units attribute. Input schema: diptrace://schemas/tool-inputs. dry_run=true only previews; write with dry_run=false after reviewing it, passing its expected_sha256.",
+      "description": "Remove standalone-pad testpoints; library_parts: also one-pad TP_ library parts. Distances are mm, regardless of the document Units attribute. Input schema: diptrace://schemas/tool-inputs. dry_run=true only previews; write with dry_run=false after reviewing it, passing its expected_sha256.",
       "inputSchema": {
         "properties": {
           "allow_locked": {

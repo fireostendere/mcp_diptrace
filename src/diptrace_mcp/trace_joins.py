@@ -159,7 +159,7 @@ def _join(
     pads(exact=True)
     traces()
     pads(exact=False)
-    through = 0
+    through: int = 0
     for centre, radius, record in vias:
 
         def inside(at: Point, _: Any, c: Point = centre, r: float = radius) -> bool:
@@ -169,6 +169,15 @@ def _join(
     if through:
         counts["through_via"] = through
     assert snapshot.board is not None
+    def on_pad(pad: Any) -> Callable[[Point, str], bool]:
+        def covers(at: Point, layer: str) -> bool:
+            return bool(
+                pad_on_layer(snapshot, pad, layer)
+                and point_to_shape_distance(at, pad.geometry) <= MATCH
+            )
+
+        return covers
+
     through = sum(
         _through(
             document,
@@ -180,10 +189,7 @@ def _join(
                 "SubObject": pad.xml_id or "-1",
                 "Point": "-1",
             },
-            lambda at, layer, pad=pad: (
-                pad_on_layer(snapshot, pad, layer)
-                and point_to_shape_distance(at, pad.geometry) <= MATCH
-            ),
+            on_pad(pad),
         )
         for pad in snapshot.board.pads
         if pad.net_id == net.xml_id

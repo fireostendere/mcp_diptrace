@@ -359,10 +359,7 @@ def register(mcp: DipTraceFastMCP, service: DipTraceService) -> None:
         allow_locked: bool = False,
         library_parts: bool = False,
     ) -> dict[str, Any]:
-        """Remove explicit standalone-pad testpoints and their net/pattern references.
-
-        library_parts: also one-pad library components whose pattern name starts with TP_.
-        """
+        """Remove standalone-pad testpoints; library_parts: also one-pad TP_ library parts."""
         return service.remove_testpoints(
             selector, path, dry_run, expected_sha256, txid, allow_locked, library_parts
         )
